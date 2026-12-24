@@ -2,11 +2,11 @@
 
 Companion to [*Interactive Specification Programming*](paper/ISP.pdf) by Yuxiang Peng, Purdue University.
 
-Section 3 starts with a question about accuracy. Can a solver promise an answer at every positive tolerance? For `3x = 1`, even a solver that computes the exact solution internally can lose the guarantee when it rounds the answer to double precision. We changed the [original specification](SPECIFICATION-v0.1.md) to let the [solver](native/src/lib.rt) return a vector of integers with a shared binary scale.
+Section 3 starts with a question about accuracy. Can a solver promise an answer at every positive tolerance? For `3x = 1`, even a solver that computes the exact solution internally can lose the guarantee when it rounds the answer to double precision. We changed the [original specification](specs/archive/v0.1.md) to let the [solver](native/src/lib.rt) return a vector of integers with a shared binary scale.
 
-Read the [development conversation](CONVERSATION.md) from the first draft through the verified implementation, or jump to [two continuations of the same exchange](CONVERSATION.md#one-question-two-branches) about what the solver should do when the right-hand side is zero.
+Read the [development conversation](specs/CONVERSATION.md) from the first draft through the verified implementation, or jump to [two continuations of the same exchange](specs/CONVERSATION.md#one-question-two-branches) about what the solver should do when the right-hand side is zero.
 
-[Correctness proof](#correctness-proof) · [Specification history](ISP.md) · [Final contract](SPECIFICATION.md) · [Benchmarks](bench/REFINEMENT.md)
+[Correctness proof](#correctness-proof) · [Specification revisions](specs/) · [Final contract](specs/SPECIFICATION.md) · [Benchmarks](bench/REFINEMENT.md)
 
 To check the reported measurements from the archived data, run `python3 -B checks/check-solver.py --records-only` with Python 3.10 or later. To build the solver and check the proofs, see [Run in Ubuntu / WSL](#run-in-ubuntu--wsl).
 
@@ -81,7 +81,7 @@ The [earlier general-path benchmarks](bench/GENERAL.md) isolate improvements to 
 
 ## Correctness proof
 
-The [specification](SPECIFICATION.md) is independent of the algorithm. The standalone binary needs no Python interpreter, reference solver or proof checker at runtime.
+The [specification](specs/SPECIFICATION.md) is independent of the algorithm. The standalone binary needs no Python interpreter, reference solver or proof checker at runtime.
 
 1. The total Rattle function [`exact::solve_square`](native/src/lib.rt#L1319) takes a linked list of rows and a tolerance word. Each row has a list of coefficient words and a right-hand-side word. The [contract](proof/src/Solver/Square.antt#L81) requires the proper status for invalid input, n coordinates on success, exact identity answers, and a qualifying answer on every valid uniquely solvable positive-tolerance input. [Contract.post_to_target](proof/src/Solver/Contract.antt#L97) derives the original ISP obligations from totality and the postcondition on every outcome.
 2. [FastProof.certified](proof/src/Solver/FastProof.antt#L189) proves the contract for any candidate accepted by the native checker. [Refine.absolute](proof/src/Solver/Refine.antt#L136) proves the corresponding result for a candidate accepted after iterative refinement. [FastGrid](proof/src/Solver/FastGrid.antt) bounds truncation. [Dominance](proof/src/Solver/Dominance.antt) and [RankProof](proof/src/Solver/RankProof.antt) justify the two sufficient tests for uniqueness.
@@ -140,6 +140,6 @@ The working choice is binary64 with nearest-even rounding, gradual underflow and
 * [Modes](proof/src/Modes.antt) gives concrete IEEE model statements, including a case where separate multiply and add produce zero while a fused operation gives −2⁻⁵⁴.
 * [Bounds](proof/src/Bounds.antt) uses the upstream rational interpretation of finite floats. For a single addition or multiplication with finite inputs and an exact result q in the finite range, the result is finite and its absolute error is at most **2⁻⁵³ |q| + 2⁻¹⁰⁷⁵**. The last term allows subnormal rounding. This is a per-operation bound. The optimized solvers use binary64 for proposals and integer arithmetic for certification. The fast path explicitly allows for truncation in its residual check.
 * [The Rattle kernel](kernel/src/lib.rt) specifies the right-associated sum. Its [contract definitions](kernel/specs/Lib.antt) are also mounted as `FV.Reduction` through a symlink. The caller must exclude a NaN at both additions. Infinity can still be a valid result. The one-step finite bounds have stronger hypotheses.
-* [Inquiry](proof/src/Inquiry.antt) separates an implementation question from a question about every implementation. See [the ISP record](ISP.md).
+* [Inquiry](proof/src/Inquiry.antt) separates an implementation question from a question about every implementation. See [the ISP record](specs/ISP.md).
 
 AnTT checks the model using its fast kernel and native natural-number extension. The C diagnostic is an independent environment check. This research preview has a [documented trust boundary](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md), including the front end and proof checker. The project adds no axioms or proof exemptions.

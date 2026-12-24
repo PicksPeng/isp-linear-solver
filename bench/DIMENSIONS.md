@@ -1,6 +1,6 @@
 # Dynamic workspaces through 1024×1024
 
-The [native Rattle solver](../native/src/lib.rt) can attempt both optimized routes at any positive dimension. The [public residual and completeness requirements](../SPECIFICATION.md) are unchanged. Both optimized routes retain their numerical eligibility checks.
+The [native Rattle solver](../native/src/lib.rt) can attempt both optimized routes at any positive dimension. The [public residual and completeness requirements](../specs/SPECIFICATION.md) are unchanged. Both optimized routes retain their numerical eligibility checks.
 
 ## Measured solve times
 

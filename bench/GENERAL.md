@@ -54,7 +54,7 @@ Pivot cancellation alone made the integer-coefficient example slower because the
 
 ## Correctness and limits
 
-The [public contract](../SPECIFICATION.md) is unchanged. [Elimination and back-substitution](../proof/src/Solver/Gaussian.antt) use exact divisibility tests. The row test includes the right-hand side. Failed tests keep the full row or rescale the full solution as before. The [native code](../native/src/lib.rt) checks each estimated quotient digit by establishing the division equation and a nonnegative remainder smaller than the divisor. Bit division remains available for a rejected estimate. [Native proofs](../native/proofs/Lib.antt) and [termination measures](../native/proofs/Invariants.antt) cover these operations.
+The [public contract](../specs/SPECIFICATION.md) is unchanged. [Elimination and back-substitution](../proof/src/Solver/Gaussian.antt) use exact divisibility tests. The row test includes the right-hand side. Failed tests keep the full row or rescale the full solution as before. The [native code](../native/src/lib.rt) checks each estimated quotient digit by establishing the division equation and a nonnegative remainder smaller than the divisor. Bit division remains available for a rejected estimate. [Native proofs](../native/proofs/Lib.antt) and [termination measures](../native/proofs/Invariants.antt) cover these operations.
 
 The proof concerns the typed numerical functions. Benchmark timings and agreement with previous output are empirical. Matrix dimension, exponent spread and divisibility affect intermediate sizes. Large systems can still exhaust stack or heap.
 
