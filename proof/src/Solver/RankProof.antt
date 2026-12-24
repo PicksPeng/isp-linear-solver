@@ -1,0 +1,39 @@
+-- Exact forward elimination of a homogeneous system suffices here.
+from Prim.Native.Nat use ℕ, suc, zero
+from FV.Solver.Rank use pivots, project, step_ok, head_ok, passes, read_ok, small
+from FV.Solver.Elim use Rows, lead, rows, reduce, rest
+from FV.Solver.Gaussian use All, width, Null, Sat, dot, drop, f0, cases,
+    equiv, reduced_width, reduced_len, zero_dot, cancel
+from FV.Solver.Square use Raw, len, link, end
+from FV.Solver.Model use Vector
+from FV.Solver.NativeNumbers use z, eq_zero
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from native.Fin use Fin, is_lt
+from reals.Rational.Rat use 𝟘
+from std.Bool use true, and-eq-true_iff, not
+from native.Bool use eqb
+from std.Logic use ◌≢◌
+from std.Path use ap, fun_ext, ◌≡◌, ◌∙◌
+
+vanish : (n : ℕ) (m : Rows) → len m ≡ n → All (width n) m →
+    pivots n (project m) ≡ true → (x : Vector n) → Sat m x 𝟘 → (i : Fin n) → x i ≡ 𝟘
+vanish zero m size w p x h = λ i. absurd (omega (is_lt i))
+vanish (suc n) end size w p x h = absurd omega
+vanish (suc n) (link r rs) size w p x h =
+    let a = lead r in
+    let e = rw (head_ok r.0, step_ok r rs) at p in
+    let b = (and-eq-true_iff (not (eqb (small a).0 (small a).1))
+                  (pivots n (project (reduce r rs)))).0 e in
+    let nz : z a ≢ 𝟘 = λ bad.
+          let q = eq_zero a bad in
+          let c = rw q at b.0 in absurd grind_qf in
+    let y = (equiv n r rs x 𝟘 nz w.1 h.0).0 h.1 in
+    let ih = vanish n (reduce r rs) (reduced_len r rs ∙ omega)
+                (reduced_width n r rs w.1) b.1 (drop x) y in
+    let eq = ap (dot n (rest r.0)) (fun_ext ih) ∙ zero_dot n (rest r.0) in
+    cases (λ i. x i ≡ 𝟘)
+      (cancel (z a) (x (f0 n)) 𝟘 nz (lin (h.0 & eq) (reify atom) unfold follows in tt)) ih
+
+pub full : (m : Raw) → len (rows m) ≡ len m → All (width (len m)) (rows m) →
+    passes m → ¬ (Null (len m) (rows m))
+full m size w p (x,h,(i,nz)) = nz (vanish _ _ size w (rw (read_ok m) at p) x h i)

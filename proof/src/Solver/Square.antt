@@ -1,0 +1,85 @@
+-- A square input has one binary64 right hand side per row.
+-- Empty and ragged input and out-of-domain data are rejected.
+from Prim.Native.Nat use ℕ, suc, zero
+from FV.Solver.Contract use Post
+from FV.Solver.Clauses use Identity
+from FV.Solver.Model use System, Singular, Unique, rhs
+from FV.Solver.NativeInputs use f
+from FV.Solver.Positive use Request, Positive, Observation, solved, singular, invalid, inconclusive
+from FV.Solver.Machine use Z
+from FV.Solver.Precision use Dyadic, Meets, decode
+from native.Fin use Fin
+from native.Int use diff
+from std.Path use ◌≡◌
+
+pub data Seq (A : Type 0) : Type 0 where
+  end : Seq A
+  link : A → Seq A → Seq A
+
+abbrev pub len : {A : Type 0} → Seq A → ℕ
+len end = 0
+len (link x xs) = suc (len xs)
+
+abbrev pub get : {A : Type 0} → A → Seq A → ℕ → A
+get d end i = d
+get d (link x xs) zero = x
+get d (link x xs) (suc i) = get d xs i
+
+abbrev pub Raw : Type 0
+Raw = Seq (Seq ℕ × ℕ)
+abbrev pub Vec : Type 0
+Vec = Seq Z
+
+abbrev pub item : Raw → ℕ → Seq ℕ × ℕ
+item = get (end, 0)
+
+abbrev pub original : (m : Raw) → System (len m)
+original m = record {
+  a = λ i j. f (get 0 (item m i.val).0 j.val);
+  b = λ i. f (item m i.val).1
+}
+
+abbrev pub Square : Raw → Type 0
+Square m = (i : Fin (len m)) → len (item m i.val).0 ≡ len m
+
+abbrev pub OK : Raw → ℕ → Type 0
+OK m e = Square m × Request (f e) (original m)
+
+pub data Output : Type 0 where
+  bad deficient unknown : Output
+  vector : ℕ → Vec → Output
+
+abbrev pub entry : Vec → ℕ → Z
+entry = get (0,0)
+
+abbrev pub result : (n k : ℕ) → Vec → Dyadic n
+result n k v = record {
+  places = k;
+  digits = λ i. let a = entry v i.val in diff a.0 a.1
+}
+
+abbrev pub Sound : Raw → ℕ → Output → Type 0
+Sound m e bad = ¬ (OK m e)
+Sound m e deficient = OK m e × Singular (original m)
+Sound m e unknown = OK m e × ¬ (Positive (f e)) × ¬ (Identity (original m))
+Sound m e (vector k v) =
+    let s = original m in
+    let x = result (len m) k v in
+    OK m e × (len v ≡ len m) × Unique s × Meets (f e) s x ×
+       (Identity s → (i : Fin (len m)) → decode x i ≡ rhs s i)
+
+-- Relate the native, length-carrying interface to the original ISP target.
+abbrev pub project : (n : ℕ) → Output → Observation n
+project n bad = invalid
+project n deficient = singular
+project n unknown = inconclusive
+project n (vector k v) = solved (result n k v)
+
+abbrev pub Refines : Raw → ℕ → Output → Type 0
+Refines m e o = Square m → Post (f e) (original m) (project (len m) o)
+
+abbrev pub Final : Raw → ℕ → Output → Type 0
+Final m e o = Sound m e o × Refines m e o ×
+    (OK m e → Positive (f e) → Unique (original m) →
+       (k : ℕ) × (v : Vec) × (o ≡ vector k v) × (len v ≡ len m) ×
+       Meets (f e) (original m) (result (len m) k v))

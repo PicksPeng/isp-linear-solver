@@ -1,0 +1,140 @@
+-- Interpret the machine integers and prove the two quotient bounds.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use ℕ, ◌^◌, ◌<◌ as ◌<ₙ◌
+from FV.Solver.Machine use Z, bound, mass, minor, product, ratio, same, zero
+from RattleFloats.Proofs.RoundRat use bit_pos
+from RattleFloats.Rounds use bit
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌, ◌✕◌
+from native.Bits use two-pow-pos
+from native.Bool use ltb
+from native.Nat use le_of_lt
+from RattleFloats.Proofs.Fractions use sub-//
+from native.Int use diff, diff-eq-sub
+from native.Rat use of_int, of_int-sub, of_int-of_nat
+from reals.Rational.Rat use nat, abs, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from reals.Rational.RatLaws use //-mul, nat-add, nat-mul, nat_mono, nat_reflects, ℚ_algebra
+from reals.Solver.Order use abs-≤, mul_cancel
+from std.Bool use true, false
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ◌≡◌
+
+abbrev pub z : Z → ℚ
+z x = nat x.0 - nat x.1
+
+abbrev pub unit : ℚ
+unit = bit 1074
+
+abbrev pub value : Z → ℚ
+value x = z x * unit
+
+pub digit : (x : Z) → of_int (diff x.0 x.1) ≡ z x
+digit x = rw (diff-eq-sub, of_int-sub, of_int-of_nat, of_int-of_nat)
+
+pub inverse : (k : ℕ) → bit k * nat (2 ^ k) ≡ 𝟙
+inverse k = //-mul 1 _ (two-pow-pos k)
+
+pub positive : (d : ℕ) → 0 <ₙ d → 𝟘 < nat d
+positive d h n = absurd (omega only (h, nat_reflects d 0 n))
+
+pub eq_zero : (x : Z) → z x ≡ 𝟘 → zero x
+eq_zero x h =
+    let p = nat_reflects x.0 x.1 (lin h (reify atom) unfold follows in tt) in
+    let q = nat_reflects x.1 x.0 (lin h (reify atom) unfold follows in tt) in
+    omega only (p, q)
+
+pub zero_eq : (x : Z) → zero x → z x ≡ 𝟘
+zero_eq x h = lin (ap nat h) (reify atom) unfold follows in tt
+
+pub prod : (x y : Z) → z (product x y) ≡ z x * z y
+prod x y = rw (nat-add, nat-add, nat-mul, nat-mul, nat-mul, nat-mul)
+    (lin tt (reify atom) unfold follows in tt)
+
+pub minor_eq : (a b c d : Z) → z (minor a b c d) ≡ z a * z d - z b * z c
+minor_eq a b c d =
+    rw (nat-add (product a d).0, nat-add (product a d).1) (lin (prod a d & prod b c) (reify atom) unfold follows in tt)
+
+pub cross : (a b c d : Z) →
+    value a * value d - value b * value c ≡ z (minor a b c d) * (unit * unit)
+cross a b c d = rw (minor_eq a b c d) (lin tt (reify atom) unfold follows in tt)
+
+pub cancel : (x : ℚ) → x * (unit * unit) ≡ 𝟘 → x ≡ 𝟘
+cancel x h =
+    let w = nat (2 ^ 1074) in
+    let once : x * unit ≡ 𝟘 =
+          lin (multiple w h & multiple (x * unit) (inverse 1074)) (reify atom) unfold follows in tt in
+    lin (multiple w once & multiple x (inverse 1074)) (reify atom) unfold follows in tt
+
+pub scaled : (a b u v w : Z) →
+    value a * value u + value b * value v - value w ≡
+    (z (product a u) + z (product b v) - z w * nat (2 ^ 1074)) * (unit * unit)
+scaled a b u v w = rw (prod a u, prod b v)
+    (lin (multiple (z w * unit) (inverse 1074)) (reify atom) unfold follows in tt)
+
+pub same_forward : (a b u v w : Z) → same a b u v w →
+    value a * value u + value b * value v ≡ value w
+same_forward a b u v w h =
+    let eq = rw (nat-add _ (N.◌*◌ w.1 _), nat-add _ (N.◌*◌ w.0 _), nat-add (product a u).0, nat-add (product a u).1, nat-mul w.1, nat-mul w.0) at (ap nat h) in
+    lin (scaled a b u v w & multiple (unit * unit) eq) (reify atom) unfold follows in tt
+
+pub same_back : (a b u v w : Z) → value a * value u + value b * value v ≡ value w →
+    same a b u v w
+same_back a b u v w h =
+    let x = product a u in
+    let y = product b v in
+    let e = cancel (z x + z y - z w * nat (2 ^ 1074))
+          (lin (h & scaled a b u v w) (reify atom) unfold follows in tt) in
+    let p = N.◌+◌ (N.◌+◌ x.0 y.0) (N.◌*◌ w.1 (2 ^ 1074)) in
+    let q = N.◌+◌ (N.◌+◌ x.1 y.1) (N.◌*◌ w.0 (2 ^ 1074)) in
+    let g : nat p ≡ nat q = rw (nat-add _ (N.◌*◌ w.1 _), nat-add _ (N.◌*◌ w.0 _), nat-add (product a u).0, nat-add (product a u).1, nat-mul w.1, nat-mul w.0)
+          (lin e (reify atom) unfold follows in tt) in
+    omega only (nat_reflects p q (lin g (reify atom) unfold follows in tt),
+                nat_reflects q p (lin g (reify atom) unfold follows in tt))
+
+pub rounded_bound : (x : Z) (d k : ℕ) (q : Z) (r : ℚ) →
+    0 <ₙ d → nat d * r ≡ z x → bound x d (2 ^ k) q →
+    abs (z q * bit k - r) ≤ bit k
+rounded_bound x d k q r pos eq (lo, hi) =
+    let p = 2 ^ k in
+    let l = rw (nat-add, nat-add, nat-mul, nat-mul, nat-mul, nat-mul) at (nat_mono _ _ lo) in
+    let h = rw (nat-add _ d, nat-add, nat-add, nat-mul, nat-mul, nat-mul, nat-mul)
+              at (nat_mono _ _ (le_of_lt hi)) in
+    let one = multiple (z x) (inverse k) in
+    let dp = positive d pos in
+    abs-≤ ℚ_algebra _ _
+      (mul_cancel ℚ_algebra _ _ _ dp
+        (lin (l ✕ bit_pos k & one & eq & dp ✕ bit_pos k) (reify atom) unfold follows in tt))
+      (mul_cancel ℚ_algebra _ _ _ dp
+        (lin (h ✕ bit_pos k & one & eq) (reify atom) unfold follows in tt))
+
+pub division : (x d : Z) (k : ℕ) (q : Z) (r : ℚ) →
+    ¬ (zero d) → z d * r ≡ z x → ratio x d k q →
+    abs (z q * bit k - r) ≤ bit k
+division x d k q r nz eq h =
+    let cases : (ltb d.1 d.0 ≡ true) ⊎ (ltb d.1 d.0 ≡ false) = grind_qf in
+    elim cases [
+      inl yesd ↦
+        let pos : 0 <ₙ N.◌-◌ d.0 d.1 = grind_qf in
+        let id = sub-// d.0 d.1 1 (grind_qf) in
+        rounded_bound x _ k q r pos (lin (multiple r id & eq) (reify atom) unfold follows in tt)
+          (rw yesd at h)
+    | inr nod ↦
+        let pos : 0 <ₙ N.◌-◌ d.1 d.0 = grind_qf in
+        let id = sub-// d.1 d.0 1 (grind_qf) in
+        rounded_bound (x.1, x.0) _ k q r pos (lin (multiple r id & eq) (reify atom) unfold follows in tt)
+          (rw nod at h) ]
+
+pub nonneg : (n : ℕ) → 𝟘 ≤ nat n
+nonneg n = nat_mono 0 n omega
+
+pub weight : (a : Z) → abs (value a) ≤ nat (N.◌+◌ a.0 a.1) * unit
+weight a = rw (nat-add a.0 a.1)
+    (abs-≤ ℚ_algebra _ _
+       (lin (nonneg a.1 ✕ bit_pos 1074) (reify atom) unfold follows in tt)
+       (lin (nonneg a.0 ✕ bit_pos 1074) (reify atom) unfold follows in tt))
+
+pub row_budget : (a b : Z) (e k : ℕ) → mass a b <ₙ N.◌*◌ e (2 ^ k) →
+    (abs (value a) + (abs (value b) + 𝟘)) * bit k ≤ nat e * unit
+row_budget a b e k h =
+    let budget = rw (nat-mul e, nat-add) at (nat_mono _ _ (le_of_lt h)) in
+    lin (weight a ✕ bit_pos k & weight b ✕ bit_pos k & budget ✕ bit_pos 1074 ✕ bit_pos k &
+         multiple (nat e * unit) (inverse k)) (reify atom) unfold follows in tt

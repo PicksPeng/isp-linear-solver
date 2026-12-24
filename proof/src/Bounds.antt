@@ -1,0 +1,25 @@
+-- A finite binary64 step with an absolute allowance for gradual underflow.
+from RattleFloats.Ieee use Float, add, binary64, mul
+from RattleFloats.Ordered use Within
+from RattleFloats.Proofs.FloatOps use InRange, add_val, mul_val
+from RattleFloats.Proofs.Rounding use fl_error
+from RattleFloats.Value use HasVal, IsFinite, fl, underflow_error, unit_error, val
+from reals.Rational.Rat use abs, ℚ, ◌*◌, ◌+◌
+from reals.Rational.RatLaws use ℚ_algebra
+from std.Path use subst, sym
+
+abbrev pub Rounded : Float → ℚ → Type 0
+Rounded z q = IsFinite z × Within ℚ_algebra (unit_error binary64 * abs q + underflow_error binary64) (val z) q
+
+bound : (z : Float) (q : ℚ) → HasVal z (fl binary64 q) → Rounded z q
+bound z q h =
+    (h.0, subst (λ v. Within ℚ_algebra (unit_error binary64 * abs q + underflow_error binary64) v q)
+           (sym h.1) (fl_error binary64 q))
+
+pub add_bound : (x y : Float) → IsFinite x → IsFinite y
+    → InRange binary64 (val x + val y) → Rounded (add binary64 x y) (val x + val y)
+add_bound x y hx hy range = bound _ _ (add_val binary64 x y hx hy range)
+
+pub mul_bound : (x y : Float) → IsFinite x → IsFinite y
+    → InRange binary64 (val x * val y) → Rounded (mul binary64 x y) (val x * val y)
+mul_bound x y hx hy range = bound _ _ (mul_val binary64 x y hx hy range)

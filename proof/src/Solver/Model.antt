@@ -1,0 +1,104 @@
+-- The observation space for a pure solver call. No algorithm or storage order.
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from RattleFloats.Proofs.ErrorFree use Good
+from RattleFloats.Value use val
+from RattleIeee.Float use Float
+from native.Fin use Fin, succ, zero as first
+from reals.Rational.Rat use abs, max, nat, neg, ℚ, 𝟘, ◌*◌, ◌+◌, ◌-◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub Vector : ℕ → Type 0
+Vector n = Fin n → ℚ
+
+abbrev pub Matrix : ℕ → Type 0
+Matrix n = Fin n → Vector n
+
+abbrev pub Answer : ℕ → Type 0
+Answer n = Fin n → Float
+
+pub record System (n : ℕ) : Type 0 where
+  pub a : Fin n → Answer n
+  pub b : Answer n
+
+-- An abnormal execution is observable even if the implementation would
+-- eventually return a vector. See the execution convention in the design.
+pub data Observation (n : ℕ) : Type 0 where
+  solved : Answer n → Observation n
+  invalid singular inconclusive : Observation n
+  diverged fault arithmetic_fault : Observation n
+
+-- Include all possible executions, allowing more than one outcome per input.
+abbrev pub Program : ℕ → Type 1
+Program n = System n → Observation n → Type 0
+
+abbrev pub Clause : ℕ → Type 1
+Clause n = Program n → Type 0
+
+-- Exact folds for mathematical specifications. No floating reduction order.
+abbrev pub sum : (n : ℕ) → Vector n → ℚ
+sum zero _ = 𝟘
+sum (suc n) v = v (first n) + sum n (λ i. v (succ i))
+
+abbrev pub norm : (n : ℕ) → Vector n → ℚ
+norm zero _ = 𝟘
+norm (suc n) v = max (abs (v (first n))) (norm n (λ i. v (succ i)))
+
+abbrev pub SmallInteger : ℚ → Type 0
+SmallInteger q = (k : ℕ) × (k ≤ℕ 8) × ((q ≡ nat k) ⊎ (q ≡ neg (nat k)))
+
+mod _ {n : ℕ} where
+  abbrev pub matrix_norm : Matrix n → ℚ
+  matrix_norm a = norm n (λ i. sum n (λ j. abs (a i j)))
+
+  abbrev pub apply : Matrix n → Vector n → Vector n
+  apply a x i = sum n (λ j. a i j * x j)
+
+  abbrev pub distance : Vector n → Vector n → ℚ
+  distance x y = norm n (λ i. x i - y i)
+
+  -- Good means both finite and a canonical encoding that fits binary64.
+  abbrev pub Finite : Answer n → Type 0
+  Finite x = (i : Fin n) → Good (x i)
+
+  abbrev pub Valid : System n → Type 0
+  Valid s = (0 <ℕ n) × ((i : Fin n) → Finite (s.a i)) × Finite s.b
+
+  -- val is used for numerical promises only with separate validity gates.
+  abbrev pub values : Answer n → Vector n
+  values x i = val (x i)
+
+  abbrev pub coefficients : System n → Matrix n
+  coefficients s i = values (s.a i)
+
+  abbrev pub rhs : System n → Vector n
+  rhs s = values s.b
+
+  abbrev pub Exact : System n → Vector n → Type 0
+  Exact s x = (i : Fin n) → apply (coefficients s) x i ≡ rhs s i
+
+  abbrev pub Unique : System n → Type 0
+  Unique s = (x : Vector n) × Exact s x × ((y : Vector n) → Exact s y → (i : Fin n) → y i ≡ x i)
+
+  -- A nonzero null vector certifies singularity even for inconsistent systems.
+  abbrev pub Singular : System n → Type 0
+  Singular s = (z : Vector n) × ((i : Fin n) → apply (coefficients s) z i ≡ 𝟘)
+               × ((j : Fin n) × (z j ≢ 𝟘))
+
+  abbrev pub residual : System n → Answer n → ℚ
+  residual s x = distance (apply (coefficients s) (values x)) (rhs s)
+
+  abbrev pub scale : System n → Answer n → ℚ
+  scale s x = matrix_norm (coefficients s) * norm n (values x) + norm n (rhs s)
+
+  abbrev pub OnSuccess : (System n → Answer n → Type 0) → Clause n
+  OnSuccess property p = (s : System n) (x : Answer n) → p s (solved x) → property s x
+
+  -- Require a successful call and rule out every non-success behavior.
+  abbrev pub MustSolve : Program n → System n → Type 0
+  MustSolve p s = ((x : Answer n) × p s (solved x))
+      × ((o : Observation n) → p s o → (x : Answer n) × (o ≡ solved x))
+
+  abbrev pub SmallSystem : System n → Type 0
+  SmallSystem s = ((i j : Fin n) → SmallInteger (coefficients s i j))
+      × ((i : Fin n) → SmallInteger (rhs s i))

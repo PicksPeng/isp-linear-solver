@@ -1,0 +1,178 @@
+use Prim.Native.Nat as N
+from Prim.Native.Nat use ℕ, suc, zero, ◌<◌ as ◌<ₙ◌, ◌^◌
+from FV.Solver.Square use Raw, Vec, len, original, result, Output, bad, deficient, unknown, vector
+from FV.Solver.Relative use Valid, Both, Sound, Final
+from FV.Solver.RelativeRun use cap, peak, input_scale
+from FV.Solver.SquareInputs use sign, allowed, checked
+from FV.Solver.NativeInputs use f, finite, eps_value
+from FV.Solver.Positive use Positive
+from FV.Solver.NativeNumbers use unit, nonneg, inverse
+from FV.Solver.Machine use unpack
+from FV.Solver.Model use Vector, norm, rhs, apply, coefficients, Unique
+from FV.Solver.Precision use decode
+from FV.Solver.Gaussian use nil_case
+from RattleFloats.Proofs.RoundRat use bit_pos
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌, ◌✕◌
+from native.Fin use Fin, is_lt, succ, zero as first
+from reals.Rational.Rat use nat, abs, 𝟘, ◌*◌, ◌-◌, ◌≤◌
+from reals.Rational.RatLaws use nat-mul, nat_mono, ℚ_algebra
+from reals.Solver.Order use ≤-max_left, ≤-max_right, ≤-abs, neg-≤-abs, abs-≤
+from std.Bool use true, false, false≢true, and-eq-true_iff
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from FV.Solver.Model use sum, Exact, System
+from FV.Solver.RelativeRun use finish, runs
+from FV.Solver.RelativeBounds use qualifies, amount, peak_eq, complete
+from FV.Solver.SquareProof use copy, near, copied, miss, exact_root, bounded
+from FV.Solver.SquareInputs use money, bound_row, row_width, atrow, coeff, right_vec, rhs_len, height, widths, forward, backward
+from FV.Solver.Gaussian use Good, prep_good, prep_width, prep_len, gaussian, drop, cases, fst_eq
+from FV.Solver.Elim use rows, budget, rhsvec, same, prepare, gauss, allow
+from FV.Solver.Machine use Z, zero as iszero
+from FV.Solver.Precision use row
+from RattleFloats.Rounds use bit
+from native.Nat use le_of_lt, mul-pos
+from std.Path use fun_ext, subst
+from std.Bool use ◌&&◌
+from reals.Rational.RatLaws use ≤_trans
+
+small : (n : ℕ) (x : Vector n) → norm n x ≤ 𝟘 → (i : Fin n) → x i ≡ 𝟘
+small zero x h = λ i. absurd (omega (is_lt i))
+small (suc n) x h =
+    let u = x (first n) in
+    let y = norm n (drop x) in
+    let z : u ≡ 𝟘 = lin (h & ≤-max_left ℚ_algebra (abs u) y & ≤-abs ℚ_algebra u &
+                       neg-≤-abs ℚ_algebra u) (reify atom) unfold follows in tt in
+    cases (λ i. x i ≡ 𝟘) (rw (fst_eq n) at z)
+        (small n (drop x) (lin (h & ≤-max_right ℚ_algebra (abs u) y) (reify atom) unfold follows in tt))
+
+zero_sum : (n : ℕ) (a x : Vector n) → ((i : Fin n) → x i ≡ 𝟘) → sum n (λ i. a i * x i) ≡ 𝟘
+zero_sum zero a x h = refl
+zero_sum (suc n) a x h =
+    lin (multiple (a (first n)) (h (first n)) & zero_sum n (drop a) (drop x) (λ i. h (succ i)))
+        (reify atom) unfold follows in tt
+
+mod _ (m : Raw) (a r : ℕ) (ok : Valid m a r) where
+  abbrev n : ℕ
+  n = len m
+  abbrev s : System n
+  s = original m
+  abbrev b : Vec
+  b = rhsvec (rows m)
+
+  enough : (k : ℕ) → N.◌*◌ (budget (rows m)) (2 ^ 1074) <ₙ N.◌*◌ (cap m a r) (2 ^ k) →
+      (i : Fin n) → sum n (λ j. abs (coefficients s i j)) * bit k ≤ amount m a r
+  enough k h i =
+      let v = (atrow (rows m) i.val).0 in
+      let bound = money n v (row_width m a ok.0 i) in
+      let eq = ap (λ (q : Vector n). sum n (λ j. abs (q j))) (coeff m a ok.0 i) in
+      let c = nat_mono _ _ (bound_row (rows m) i.val) in
+      let bound2 = rw (nat-mul (budget (rows m)), nat-mul (cap m a r)) at (nat_mono _ _ (le_of_lt h)) in
+      lin (multiple (bit k) eq & bound ✕ bit_pos k & c ✕ bit_pos 1074 ✕ bit_pos k &
+           bound2 ✕ bit_pos 1074 ✕ bit_pos 1074 ✕ bit_pos k &
+           multiple (nat (budget (rows m)) * unit * bit k) (inverse 1074) &
+           multiple (amount m a r) (inverse k)) (reify atom) unfold follows in tt
+
+  cap_pos : 𝟘 ≤ amount m a r
+  cap_pos = lin (nonneg (cap m a r) ✕ bit_pos 1074 ✕ bit_pos 1074) (reify atom) unfold follows in tt
+
+  copy_ok : Exact s (rhs s) → Both m a r 1074 b
+  copy_ok h =
+      let y = decode (result n 1074 b) in
+      qualifies m a r 1074 b ok (bounded n (λ i. apply (coefficients s) y i - rhs s i) _ cap_pos
+          (λ i. rw (ap (λ (v : Vector n). apply (coefficients s) v i) (fun_ext (copied m a ok.0)) ∙ h i)
+              (abs-≤ ℚ_algebra _ _ (lin cap_pos (reify atom) unfold follows in tt)
+                                    (lin cap_pos (reify atom) unfold follows in tt))))
+
+  mod _ (t : Z × Vec) (g : Good n (rows m) t) where
+    no_copy : ¬ (iszero t.0) → same t.0 t.1 b ≡ false → ¬ (Exact s (rhs s))
+    no_copy nz failed solves =
+        let (x,sat,un,fit) = g.1 nz in
+        let equal = un (rhs s) (backward m a ok.0 (rhs s) solves) in
+        let hit = (copy n t.0 t.1 b x nz fit (rhs_len _ ∙ height m)).1
+                    (λ i. sym (equal i) ∙ right_vec m a ok.0 i) in
+        false≢true (sym failed ∙ hit)
+
+    report : (o : Output) → finish (rows m) (cap m a r) t o → Sound m a r o
+    report bad h = absurd h
+    report deficient h =
+        let (v,sat,nz) = g.0 h in
+        (ok,(v,(λ i. lin (forward m a ok.0 v 𝟘 sat i) (reify atom) unfold follows in tt),nz))
+    report unknown h =
+        let be = peak_eq m (λ i. finite _ (ok.0.1.1.2 i)) in
+        let nz : ¬ (peak m ≡ 0) = λ eq.
+             let z = small n (rhs s) (lin (rw eq at be) (reify atom) unfold follows in tt) in
+             no_copy h.0 h.1 (λ i. zero_sum n (coefficients s i) (rhs s) z ∙ sym (z i)) in
+        let ae = eps_value a (finite a ok.0.1.0.0) (sign m a ok.0) in
+        let re = eps_value r (finite r ok.1.1.0.0) (sign m r ok.1) in
+        (ok,(λ p.
+               let pa : ¬ ((unpack a).0 ≡ 0) = λ eq. p.0.1 (lin (rw eq at ae) (reify atom) unfold follows in tt) in
+               let pr : ¬ ((unpack r).0 ≡ 0) = λ eq. p.1.1 (lin (rw eq at re) (reify atom) unfold follows in tt) in
+               let u = N.◌*◌ (unpack a).0 (2 ^ 1074) in
+               let v = N.◌*◌ (unpack r).0 (input_scale m) in
+               let sp : 0 <ₙ input_scale m = grind_qf in
+               let uv : 0 <ₙ v = mul-pos (omega (pr)) sp in
+               let ne : ¬ (cap m a r ≡ 0) = grind_qf in ne h.2),
+             miss m a ok.0 t g h.0 h.1)
+    report (vector k v) h =
+        let (x,sat,un,fit) = g.1 h.0 in
+        let exact = exact_root m a ok.0 x sat in
+        let unique : Unique s = (x,exact,λ y hy. un y (backward m a ok.0 y hy)) in
+        elim (nil_case (same t.0 t.1 b)) [
+          inl hit ↦
+            let info = h.1 hit in
+            let eq = (copy n t.0 t.1 b x h.0 fit (rhs_len _ ∙ height m)).0 hit in
+            let path = fun_ext (λ i. eq i ∙ sym (right_vec m a ok.0 i)) in
+            rw (info.0, info.1)
+              (ok,rhs_len _ ∙ height m,unique,copy_ok (subst (Exact s) path exact),λ _. copied m a ok.0)
+        | inr failed ↦
+            let info = h.2 failed in
+            let p = near n t.0 t.1 x k v h.0 fit info.1 in
+            let y = decode (result n k v) in
+            let acc = bounded n (λ i. apply (coefficients s) y i - rhs s i) _ cap_pos
+               (λ i. rw (← exact i) (≤_trans _ _ _ (row n (coefficients s i) x y (bit k) p.1) (enough k info.0 i))) in
+            (ok,p.0,unique,qualifies m a r k v ok acc,λ id. absurd (miss m a ok.0 t g h.0 failed id)) ]
+
+  valid_case : (o : Output) → finish (rows m) (cap m a r) (gauss n (prepare (rows m))) o → Sound m a r o
+  valid_case = report _ (prep_good n (rows m) (gauss n (prepare (rows m)))
+      (gaussian n (prepare (rows m)) (prep_len (rows m) ∙ height m)
+          (prep_width n (rows m) (widths m a ok.0))))
+
+accept : (m : Raw) (a r : ℕ) → (allow m a && allow m r) ≡ true → Valid m a r
+accept m a r h =
+    let p = (and-eq-true_iff _ _).0 h in (allowed m a p.0, allowed m r p.1)
+
+sound : (m : Raw) (a r : ℕ) (o : Output) → runs m a r o → Sound m a r o
+sound m a r bad h = λ ok. false≢true (sym h ∙ (and-eq-true_iff _ _).1 (checked m a ok.0,checked m r ok.1))
+sound m a r deficient h = valid_case m a r (accept m a r h.0) deficient h.1
+sound m a r unknown h = valid_case m a r (accept m a r h.0) unknown h.1
+sound m a r (vector k v) h = valid_case m a r (accept m a r h.0) (vector k v) h.1
+
+pub verified : (m : Raw) (a r : ℕ) (o : Output) → runs m a r o → Final m a r o
+verified m a r o h = complete m a r o (sound m a r o h)
+
+-- Retained independently of the implementation and of the output grid.
+-- A zero RHS makes every successful dual-tolerance result exactly zero.
+pub zero_answer : (m : Raw) (a r k : ℕ) (v : Vec) →
+    norm (len m) (rhs (original m)) ≡ 𝟘 → Unique (original m) → Both m a r k v →
+    (i : Fin (len m)) → decode (result (len m) k v) i ≡ 𝟘
+zero_answer m a r k v zero_b unique both =
+    let n = len m in
+    let s = original m in
+    let x = decode (result n k v) in
+    let b = rhs s in
+    let z = small n b (lin zero_b (reify atom) unfold follows in tt) in
+    let err = small n (λ i. apply (coefficients s) x i - b i)
+        (both.1.1 zero_b) in
+    let solves : Exact s x = λ i. lin (err i) (reify atom) unfold follows in tt in
+    let origin : Exact s b = λ i. zero_sum n (coefficients s i) b z ∙ sym (z i) in
+    λ i. unique.2 x solves i ∙ sym (unique.2 b origin i) ∙ z i
+
+-- Positive tolerances require this answer, even for ill-conditioned systems.
+pub zero_required : (m : Raw) (a r : ℕ) (o : Output) → Final m a r o →
+    Valid m a r → Positive (f a) → Positive (f r) → Unique (original m) →
+    norm (len m) (rhs (original m)) ≡ 𝟘 →
+    (k : ℕ) × (v : Vec) × (o ≡ vector k v) × (len v ≡ len m) ×
+       ((i : Fin (len m)) → decode (result (len m) k v) i ≡ 𝟘)
+zero_required m a r o h ok pa pr u z =
+    let (k,v,eq,size,both) = h.1 ok pa pr u in
+    (k,v,eq,size,zero_answer m a r k v z u both)

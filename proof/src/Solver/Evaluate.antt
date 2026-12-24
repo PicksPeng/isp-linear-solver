@@ -1,0 +1,49 @@
+-- A printable, exact view of the executable result, with positive/negative parts.
+from Prim.Native.Nat use ℕ
+from FV.Solver.Positive use Observation, solved, singular, invalid, inconclusive
+from FV.Solver.Solve use solve, graph
+from FV.Solver.Tolerance use i, j, both
+pub from FV.Solver.Contract use answer, system
+from FV.Solver.Precision use Dyadic
+from FV.Solver.AbsoluteChecks use limit, thirds
+from native.Int use up, down, of_nat
+from RattleFloats.Ieee use fits, binary64, of_bits
+from RattleFloats.Value use val, grid_of
+from native.Rat use computes
+from std.Path use ◌≡◌, refl, ◌∙◌, fun_ext
+
+pub data Output : Type 0 where
+  solution : ℕ → ℕ → ℕ → ℕ → ℕ → Output
+  bad degenerate undecided unexpected : Output
+
+abbrev pub display : Observation 2 → Output
+display (solved x) = solution x.places (up (x.digits i)) (down (x.digits i))
+                                       (up (x.digits j)) (down (x.digits j))
+display invalid = bad
+display singular = degenerate
+display inconclusive = undecided
+display _ = unexpected
+
+pub example : Output
+example = display (solve limit thirds)
+
+-- One check on the tag and one per field suffice for equality of outcomes.
+abbrev payload : Observation 2 → Dyadic 2
+payload (solved x) = x
+payload _ = answer 0 (of_nat 0) (of_nat 0)
+
+pub match_answer : (o : Observation 2) (v : Dyadic 2) →
+    o ≡ solved (payload o) → (payload o).places ≡ v.places →
+    (payload o).digits i ≡ v.digits i → (payload o).digits j ≡ v.digits j → o ≡ solved v
+match_answer o v tag scale x y =
+    let fields : (payload o).digits ≡ v.digits =
+          fun_ext (both (λ l. (payload o).digits l ≡ v.digits l) x y) in
+    tag ∙ (λ t. solved (record { places = scale t; digits = fields t }))
+
+abbrev pub matches : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Observation 2 → Type 0
+matches a b c d u v e = graph (of_bits binary64 e) (system a b c d u v)
+
+pub regression : matches 4613937818241073152 0 0 4607182418800017408 4607182418800017408 0
+    4354980839667269632 (solved (answer 58 (of_nat 96076792050570581) (of_nat 0)))
+unfolding val grid_of fits computes
+regression = match_answer _ _ refl refl refl refl

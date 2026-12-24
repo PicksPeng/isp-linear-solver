@@ -1,0 +1,189 @@
+-- Paper supplement. All requests and outputs have the solver's native types.
+-- Drop only the second conjunct of Relative.Scaled, preserving every other
+-- requirement. RelativeBounds.complete reconstructs the completeness clause.
+from Prim.Native.Nat use ℕ
+from FV.Solver.Square use Raw, Vec, Output, vector, bad, deficient, unknown, link, end, len, original, result
+from FV.Solver.Model use Unique, apply, coefficients, distance, matrix_norm, norm, rhs
+from FV.Solver.Relative use Final, Sound, Valid
+from FV.Solver.RelativeBounds use complete
+from FV.Solver.Precision use Meets, decode
+from FV.Solver.Clauses use Identity
+from FV.Solver.NativeInputs use f
+from FV.Solver.Gaussian use cases, fst_eq, f0
+from RattleFloats.Value use val, grid_of
+from RattleFloats.Ieee use fits
+from RattleFloats.Solve.Rat use lin, multiple, atom, follows
+from reals.Rational.Rat use 𝟘, 𝟙, ℚ, ◌≤◌, ◌*◌, ◌+◌, ◌//◌
+from native.Rat use computes
+from native.Fin use Fin, is_lt
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, cond, true, false, false≢true, ◌&&◌, and-eq-true_iff
+from std.Path use refl, ◌≡◌
+
+abbrev pub Solver : Type 0
+Solver = Raw → ℕ → ℕ → Output
+
+abbrev pub Contract : Type 1
+Contract = Raw → ℕ → ℕ → Output → Type 0
+
+abbrev pub MeetsAll : Contract → Solver → Type 0
+MeetsAll C p = (m : Raw) (a r : ℕ) → C m a r (p m a r)
+
+abbrev pub B : Raw → ℚ
+B m = norm (len m) (rhs (original m))
+
+abbrev pub R : Raw → ℕ → Vec → ℚ
+R m k v = let s = original m in
+    distance (apply (coefficients s) (decode (result (len m) k v))) (rhs s)
+
+abbrev pub Loose : Contract
+Loose m a r bad = Sound m a r bad
+Loose m a r deficient = Sound m a r deficient
+Loose m a r unknown = Sound m a r unknown
+Loose m a r (vector k v) =
+    let n = len m in
+    let s = original m in
+    Valid m a r × (len v ≡ n) × Unique s × Meets (f a) s (result n k v) ×
+    (R m k v ≤ val (f r) * (matrix_norm (coefficients s) + B m)) ×
+    (Identity s → (i : Fin n) → decode (result n k v) i ≡ rhs s i)
+
+abbrev pub Keep : Contract
+Keep m a r (vector k v) = B m ≡ 𝟘 → R m k v ≤ 𝟘
+Keep m a r _ = Unit {0}
+
+abbrev pub OldBound : Contract
+OldBound m a r (vector k v) = R m k v ≤ val (f r) * B m
+OldBound m a r _ = Unit {0}
+
+pub derived : (m : Raw) (a r : ℕ) (o : Output) → OldBound m a r o → Keep m a r o
+derived m a r (vector k v) h = λ z. lin (rw z at h) (reify atom) unfold follows in tt
+derived m a r bad _ = tt
+derived m a r deficient _ = tt
+derived m a r unknown _ = tt
+
+pub split : (m : Raw) (a r : ℕ) (o : Output) → Final m a r o → Loose m a r o × Keep m a r o
+split m a r (vector k v) (h,_) = ((h.0,h.1,h.2,h.3.0,h.3.1.0,h.4),h.3.1.1)
+split m a r bad h = (h.0,tt)
+split m a r deficient h = (h.0,tt)
+split m a r unknown h = (h.0,tt)
+
+pub join : (m : Raw) (a r : ℕ) (o : Output) → Loose m a r o → Keep m a r o → Final m a r o
+join m a r (vector k v) l q = complete m a r (vector k v) (l.0,l.1,l.2,(l.3,(l.4,q)),l.5)
+join m a r bad l _ = complete m a r bad l
+join m a r deficient l _ = complete m a r deficient l
+join m a r unknown l _ = complete m a r unknown l
+
+-- Binary64 bit patterns for 3 and 2^-40. The proposed answer is 2^-60.
+abbrev pub three : ℕ
+three = 4613937818241073152
+
+abbrev pub tol : ℕ
+tol = 4427038433705197568
+
+abbrev pub sample : Raw
+sample = link (link three end,0) end
+
+abbrev pub delta : Output
+delta = vector 60 (link (1,0) end)
+
+one_index : (P : Fin 1 → Type 0) → P (f0 0) → (i : Fin 1) → P i
+one_index P h = cases P h (λ i. absurd (omega (is_lt i)))
+
+pub unique : Unique (original sample)
+unfolding val grid_of
+unique = (λ _. 𝟘, one_index _ (rw (fst_eq 0) (lin tt (reify atom) unfold follows in tt)),
+    λ y h. one_index (λ i. y i ≡ 𝟘)
+       (lin (multiple (1 // 3) (rw (fst_eq 0) at (h (f0 0)))) (reify atom) unfold follows in tt))
+
+pub ok : Valid sample tol tol
+unfolding val grid_of fits computes
+ok = let h : FV.Solver.Square.OK sample tol =
+           (one_index _ refl, (((tt,tt),tt), (omega, one_index _ (one_index _ (tt,tt)), one_index _ (tt,tt)))) in
+     (h,h)
+
+nonidentity : ¬ (Identity (original sample))
+unfolding val grid_of
+nonidentity id = lin (rw (fst_eq 0) at (id (λ _. 𝟙) (f0 0))) (reify atom) unfold follows in tt
+
+pub permitted : Loose sample tol tol delta
+unfolding val grid_of fits computes
+permitted = (ok,refl,unique,
+   (ok.0.1.0,ok.0.1.1,rw (fst_eq 0) tt), rw (fst_eq 0) tt,
+   λ id. absurd (nonidentity id))
+
+pub forbidden : ¬ (Keep sample tol tol delta)
+unfolding val grid_of computes
+forbidden h = rw (fst_eq 0) at (h (rw (fst_eq 0) (lin tt (reify atom) unfold follows in tt)))
+
+-- Return delta on just this input. Decide the test on the original words.
+abbrev pub hit : Raw → ℕ → ℕ → Bool
+hit (link (link c end,b) end) a r =
+    (eqb c three && eqb b 0) && (eqb a tol && eqb r tol)
+hit _ a r = false
+
+hit_ok : (m : Raw) (a r : ℕ) → hit m a r ≡ true → Loose m a r delta
+hit_ok (link (link c end,b) end) a r h =
+    let pair = (and-eq-true_iff (eqb c three && eqb b 0) (eqb a tol && eqb r tol)).0 h in
+    let x = (and-eq-true_iff (eqb c three) (eqb b 0)).0 pair.0 in
+    let y = (and-eq-true_iff (eqb a tol) (eqb r tol)).0 pair.1 in
+    rw ((eqb-eq-true_iff c three).0 x.0,(eqb-eq-true_iff b 0).0 x.1,
+        (eqb-eq-true_iff a tol).0 y.0,(eqb-eq-true_iff r tol).0 y.1) permitted
+hit_ok end a r h = absurd (false≢true h)
+hit_ok (link (end,b) tail) a r h = absurd (false≢true h)
+hit_ok (link (link c (link z zs),b) tail) a r h = absurd (false≢true h)
+hit_ok (link (link c end,b) (link row tail)) a r h = absurd (false≢true h)
+
+abbrev pub patch : Solver → Solver
+patch p m a r = cond (hit m a r) delta (p m a r)
+
+pub separates : (p : Solver) → MeetsAll Final p →
+    MeetsAll Loose (patch p) × (¬ (MeetsAll Keep (patch p)))
+separates p hp = (λ m a r. answer m a r (hit m a r) refl, λ q. forbidden (q sample tol tol))
+  where
+    answer : (m : Raw) (a r : ℕ) (flag : Bool) → hit m a r ≡ flag →
+        Loose m a r (cond flag delta (p m a r))
+    answer m a r true h = hit_ok m a r h
+    answer m a r false h = (split m a r (p m a r) (hp m a r)).0
+
+-- Pointwise admission before withdrawal is unaffected by retaining Keep.
+pub before : (p : Solver) → MeetsAll Loose p × MeetsAll OldBound p →
+    MeetsAll Loose p × MeetsAll OldBound p × MeetsAll Keep p
+before p (l,h) = (l,h,λ m a r. derived m a r (p m a r) (h m a r))
+
+-- The other column of the figure. For 3x = 3*2^-60 the returned zero
+-- has the same residual as delta on 3x = 0, and satisfies the full Final.
+abbrev pub tiny : Raw
+tiny = link (link three end,4343721840598843392) end
+
+abbrev pub nilvec : Vec
+nilvec = link (0,0) end
+
+pub equal_errors : R tiny 52 nilvec ≡ R sample 60 (link (1,0) end)
+unfolding val grid_of computes
+equal_errors = rw (fst_eq 0) (native.Rat.sound refl)
+
+pub tiny_old : ¬ (OldBound tiny tol tol (vector 52 nilvec))
+unfolding val grid_of computes
+tiny_old h = rw (fst_eq 0) at h
+
+unique_tiny : Unique (original tiny)
+unfolding val grid_of
+unique_tiny =
+    let x : ℚ = val (f 4343721840598843392) * (1 // 3) in
+    (λ _. x, one_index _ (rw (fst_eq 0) (lin tt (reify atom) unfold follows in tt)),
+     λ y h. one_index (λ i. y i ≡ x)
+       (lin (multiple (1 // 3) (rw (fst_eq 0) at (h (f0 0)))) (reify atom) unfold follows in tt))
+
+nonidentity_tiny : ¬ (Identity (original tiny))
+unfolding val grid_of
+nonidentity_tiny id = lin (rw (fst_eq 0) at (id (λ _. 𝟙) (f0 0))) (reify atom) unfold follows in tt
+
+pub tiny_final : Final tiny tol tol (vector 52 nilvec)
+unfolding val grid_of fits computes
+tiny_final =
+    let h : FV.Solver.Square.OK tiny tol =
+       (one_index _ refl, (((tt,tt),tt), (omega, one_index _ (one_index _ (tt,tt)), one_index _ (tt,tt)))) in
+    complete tiny tol tol (vector 52 nilvec) ((h,h),refl,unique_tiny,
+      ((h.1.0,h.1.1,rw (fst_eq 0) tt),
+       (rw (fst_eq 0) tt,λ z. absurd (rw (fst_eq 0) at (std.Path.subst (λ q. q ≤ 𝟘) (std.Path.sym z) tt)))),
+      λ id. absurd (nonidentity_tiny id))

@@ -1,0 +1,162 @@
+-- Use exponent lower bounds to certify a power-of-two working tolerance
+-- without materializing the product or rounding a binary64 multiplication.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use ℕ, ◌<◌ as ◌<ₙ◌, ◌≤◌ as ◌≤ₙ◌, ◌^◌
+from FV.Solver.Square use Seq, Raw, Vec, link, end, vector
+from FV.Solver.Relative use Valid, Final
+from FV.Solver.RelativeRun use peak, cap, input_scale, large, matrix, row_total, live, big_row, big_matrix, ready
+from FV.Solver.RelativeBounds use complete, qualifies, amount
+from FV.Solver.Fast use mant
+from FV.Solver.FastProof use certified
+from FV.Solver.NativeInputs use f, eps_value, decode
+from FV.Solver.NativeNumbers use unit, nonneg, inverse
+from FV.Solver.Machine use mag, field, unpack
+from FV.Solver.Absolute use Allowed
+from RattleFloats.Proofs.RoundRat use bit_pos
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌, ◌✕◌
+from RattleFloats.Value use val
+from native.Bits use two-pow-pos
+from native.Bool use eqb
+from native.Nat use pow-add, pow-le-pow_right, mul-le-mul, mul_assoc, mul_comm
+from reals.Rational.Rat use nat, ◌*◌, ◌≤◌
+from reals.Rational.RatLaws use nat-mul, nat_mono
+from std.Bool use Bool, false, cond
+from std.Logic use inl, inr
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+abbrev exp : ℕ → ℕ
+exp j = N.◌+◌ j 51
+
+power : (i j : ℕ) → i ≤ₙ j → 2 ^ i ≤ₙ 2 ^ j
+power i j h = pow-le-pow_right {n = 2} omega h
+
+lo : (w : ℕ) → 0 <ₙ field w → 2 ^ exp (field w) ≤ₙ mag w
+lo w pos =
+    let k = N.◌-◌ (field w) 1 in
+    let m = N.◌+◌ (N.◌%◌ w (2 ^ 52)) (cond (eqb (field w) 0) 0 (2 ^ 52)) in
+    let eq : exp (field w) ≡ N.◌+◌ 52 k = omega in
+    let b : 2 ^ 52 ≤ₙ m = grind_qf in
+    rw (eq,pow-add 2 52 k) (mul-le-mul b (power k k omega))
+
+abbrev mul : ℕ → ℕ → ℕ
+mul = N.◌*◌
+
+shuffle : (a b c d : ℕ) → mul (mul a b) (mul c d) ≡ mul (mul a c) (mul b d)
+shuffle a b c d = rw (mul_assoc a b (mul c d), ← mul_assoc b c d, mul_comm b c,
+                     mul_assoc c b d, ← mul_assoc a c (mul b d))
+
+normal : (w : ℕ) → 0 <ₙ field w → mag w ≡ mul (mant w) (2 ^ N.◌-◌ (field w) 1)
+normal w p =
+    let ne : eqb (field w) 0 ≡ false = grind_qf in rw ne
+
+peak_lo : (m : Raw) (r j : ℕ) → 0 <ₙ field r → large m r j →
+    mul (2 ^ exp j) (2 ^ 1074) ≤ₙ mul (mag r) (peak m)
+peak_lo end r j rp h = absurd h
+peak_lo (link row rs) r j rp h =
+    let b = row.1 in
+    let p = peak (link row rs) in
+    let d = N.◌+◌ (exp j) 1074 in
+    elim h [
+       inl ok ↦
+         let bp = ok.0 in
+         let c : mag b ≤ₙ p = grind_qf in
+         let right = mul-le-mul {n₁ = mag r} {n₂ = mag r} omega c in
+         let lb : 2 ^ d ≤ₙ mul (mag r) (mag b) =
+              elim ok.1 [
+                inl high ↦
+                  let u = power d (N.◌+◌ (exp (field r)) (exp (field b))) (omega (high)) in
+                  let w = rw (pow-add 2 (exp (field r)) (exp (field b))) at u in
+                  let z = mul-le-mul (lo r rp) (lo b bp) in omega (w,z)
+              | inr carry ↦
+                  let x = N.◌-◌ (field r) 1 in
+                  let y = N.◌-◌ (field b) 1 in
+                  let t = N.◌-◌ d 105 in
+                  let e : d ≡ N.◌+◌ 105 t = omega in
+                  let s = power t (N.◌+◌ x y) (omega (carry.0)) in
+                  let v = rw (pow-add 2 x y) at s in
+                  rw (normal r rp, normal b bp, shuffle (mant r) (2 ^ x) (mant b) (2 ^ y), e, pow-add 2 105 t)
+                     (mul-le-mul carry.1 v) ] in
+         let z = rw (pow-add 2 (exp j) 1074) at lb in omega (right,z)
+     | inr ok ↦
+         let c : peak rs ≤ₙ p = grind_qf in
+         let right = mul-le-mul {n₁ = mag r} {n₂ = mag r} omega c in
+         omega (right,peak_lo rs r j rp ok) ]
+
+not_zero : (m : Raw) → live m → 0 <ₙ peak m
+not_zero end h = absurd h
+not_zero (link u rs) h = elim h [
+    inl nz ↦ let l = lo u.1 nz in let p = two-pow-pos (exp (field u.1)) in grind_qf
+  | inr nz ↦ let l = not_zero rs nz in grind_qf ]
+
+row_lo : (xs : Seq ℕ) (r j : ℕ) → 0 <ₙ field r → big_row xs r j →
+    mul (2 ^ exp j) (2 ^ 1074) ≤ₙ mul (mag r) (row_total xs)
+row_lo end r j rp h = absurd h
+row_lo (link a xs) r j rp h =
+    elim h [
+       inl ok ↦
+         let u = power (N.◌+◌ (exp j) 1074) (N.◌+◌ (exp (field r)) (exp (field a))) (omega (ok.1)) in
+         let w = rw (pow-add 2 (exp j) 1074, pow-add 2 (exp (field r)) (exp (field a))) at u in
+         let c : 2 ^ exp (field a) ≤ₙ row_total (link a xs) = omega (lo a ok.0) in
+         let z = mul-le-mul (lo r rp) c in omega (w,z)
+     | inr more ↦
+         let c : row_total xs ≤ₙ row_total (link a xs) = omega in
+         let z = mul-le-mul {n₁ = mag r} {n₂ = mag r} omega c in
+         omega (z,row_lo xs r j rp more) ]
+
+matrix_lo : (m : Raw) (r j : ℕ) → 0 <ₙ field r → big_matrix m r j →
+    mul (2 ^ exp j) (2 ^ 1074) ≤ₙ mul (mag r) (matrix m)
+matrix_lo end r j rp h = absurd h
+matrix_lo (link row rs) r j rp h =
+    let p = matrix (link row rs) in
+    elim h [
+       inl ok ↦
+         let c : row_total row.0 ≤ₙ p = grind_qf in
+         let z = mul-le-mul {n₁ = mag r} {n₂ = mag r} omega c in
+         omega (z,row_lo row.0 r j rp ok)
+     | inr ok ↦
+         let c : matrix rs ≤ₙ p = grind_qf in
+         let z = mul-le-mul {n₁ = mag r} {n₂ = mag r} omega c in
+         omega (z,matrix_lo rs r j rp ok) ]
+
+allow : (w : ℕ) → w <ₙ 2 ^ 63 → field w <ₙ 2047 → Allowed (f w)
+allow w p q =
+    let e = eps_value w q grind_qf in
+    ((decode w q).0,lin (e & nonneg (unpack w).0 ✕ bit_pos 1074) (reify atom) unfold follows in tt)
+
+pub fast : (strong : Bool) (m : Raw) (a r t : ℕ) (x : Vec) →
+    ready strong m a r t x → Final m a r (vector 52 x)
+fast strong m a r t x h =
+    let (ts,frac,tv,tp,asign,rsign,ag,av,rp,rv,hit) = h.0 in
+    let j = field t in
+    let e : (unpack t).0 ≡ 2 ^ exp j =
+        let eq : exp j ≡ N.◌+◌ 52 (N.◌-◌ j 1) = omega in
+        rw (eq,pow-add 2 52 (N.◌-◌ j 1)) grind_qf in
+    let a1 : 2 ^ exp j ≤ₙ (unpack a).0 =
+        let q = lo a (omega (ag,tp)) in
+        let p = power (exp j) (exp (field a)) (omega (ag)) in grind_qf in
+    let ab = mul-le-mul a1 (power 1074 1074 omega) in
+    let lower : N.◌*◌ (2 ^ exp j) (2 ^ 1074) ≤ₙ cap m a r =
+        elim hit [
+           inl cheap ↦
+              let rb = peak_lo m r j rp cheap in
+              let s : peak m ≤ₙ input_scale m = grind_qf in
+              let larger = mul-le-mul {n₁ = mag r} {n₂ = mag r} omega s in
+              grind_qf
+         | inr more ↦ elim more [
+              inl coeff ↦
+                 let nz = not_zero m coeff.0 in
+                 let rb = matrix_lo m r j rp coeff.1 in
+                 let s : matrix m ≤ₙ input_scale m = grind_qf in
+                 let larger = mul-le-mul {n₁ = mag r} {n₂ = mag r} omega s in
+                 grind_qf
+            | inr full ↦ rw e at full ] ] in
+    let bound = rw (nat-mul (2 ^ exp j)) at (nat_mono _ _ lower) in
+    let eq = eps_value t tv grind_qf ∙ ap (λ u. nat u * unit) e in
+    let ge : val (f t) ≤ amount m a r =
+          lin (bound ✕ bit_pos 1074 ✕ bit_pos 1074 & eq & multiple (nat (2 ^ exp j) * unit) (inverse 1074))
+              (reify atom) unfold follows in tt in
+    let s = (certified strong m t x h.1).0 in
+    let ok : Valid m a r =
+        ((s.0.0,(allow a asign av,s.0.1.1)),(s.0.0,(allow r rsign rv,s.0.1.1))) in
+    complete m a r (vector 52 x)
+       (ok,s.1,s.2,qualifies m a r 52 x ok (lin (s.3.2 & ge) (reify atom) unfold follows in tt),s.4)

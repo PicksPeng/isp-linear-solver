@@ -1,0 +1,45 @@
+from RattleIeee.Arithmetic use add, mul, mul_add
+from RattleIeee.Float use Float, binary64, fin, inf, is_nan, neg
+from RattleIntegers.Integer use negsuc, pos
+from std.Bool use false, true
+from std.Path use refl, ◌≡◌
+
+abbrev pub tiny : Float
+tiny = fin false 1 (negsuc 1073)
+
+abbrev pub half : Float
+half = fin false 1 (negsuc 0)
+
+pub gradual : add binary64 tiny tiny ≡ fin false 1 (negsuc 1072)
+gradual = refl
+
+pub tie_down : mul binary64 tiny half ≡ fin false 0 (pos 0)
+tie_down = refl
+
+pub tie_up : mul binary64 (fin false 3 (negsuc 1073)) half ≡ fin false 1 (negsuc 1072)
+tie_up = refl
+
+pub negative_zero : mul binary64 (neg tiny) half ≡ fin true 0 (pos 0)
+negative_zero = refl
+
+pub overflow : add binary64 (fin false 1 (pos 1023)) (fin false 1 (pos 1023)) ≡ inf false
+overflow = refl
+
+pub invalid : is_nan (add binary64 (inf true) (inf false)) ≡ true
+invalid = refl
+
+-- (1 + 2^-27)(1 - 2^-27) - 1 separates two roundings from one.
+abbrev pub x : Float
+x = fin false 134217729 (negsuc 26)
+
+abbrev pub y : Float
+y = fin false 134217727 (negsuc 26)
+
+abbrev pub minus_one : Float
+minus_one = fin true 1 (pos 0)
+
+pub separate : add binary64 (mul binary64 x y) minus_one ≡ fin false 0 (pos 0)
+separate = refl
+
+pub fused : mul_add binary64 x y minus_one ≡ fin true 1 (negsuc 53)
+fused = refl

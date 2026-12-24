@@ -1,0 +1,207 @@
+-- A passing fixed-point certificate implies the unchanged square-system
+-- contract. No property of the proposed answer is assumed.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use ℕ, suc, zero, ◌<◌ as ◌<ₙ◌, ◌≤◌ as ◌≤ₙ◌
+from FV.Solver.Square use Raw, Seq, Vec, link, end, len, item, get, original, result, vector, OK, Final
+from FV.Solver.RankProof use full
+from std.Bool use Bool, true
+from FV.Solver.Fast use q, units, one, small, mass, dot, add, row, check, accepted, limit
+from FV.Solver.FastGrid use scale, scale_pos, scaled, estimate, tolerance
+from FV.Solver.Machine use field, Z, product
+from FV.Solver.Elim use cost, rows, gauss
+from FV.Solver.Gaussian use nil_case, fst_eq, gaussian
+from FV.Solver.SquareInputs use height, widths, forward, backward
+from FV.Solver.NativeInputs use f, decode as word
+from FV.Solver.NativeNumbers use z, prod, digit, inverse, nonneg
+from FV.Solver.SquareProof use complete, bounded
+from FV.Solver.Dominance use Dominant, regular, identity
+from FV.Solver.Model use Vector, Unique, sum, apply, rhs, coefficients
+from FV.Solver.Precision use decode
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌, ◌✕◌
+from RattleFloats.Value use val
+from RattleFloats.Rounds use bit
+from native.Fin use Fin, is_lt
+from native.Nat use add-zero as Nadd
+from native.Bool use eqb
+from reals.Rational.Rat use nat, ℚ, abs, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from reals.Rational.RatLaws use nat-mul, nat-add, nat_mono, ℚ_algebra, nat_reflects
+from reals.Solver.Order use abs-≤, ≤-abs, neg-≤-abs, abs_nonneg, abs_of_nonneg, abs-mul, mul_cancel
+from std.Logic use inl, inr
+from std.Path use sym, ◌∙◌, ◌≡◌
+
+abbrev coeff : (n : ℕ) → Seq ℕ → Vector n
+coeff n a i = val (f (get 0 a i.val))
+
+finite : (a : Seq ℕ) (j : ℕ) → small a → field (get 0 a j) <ₙ 2047
+finite end j h = omega
+finite (link w r) zero h = omega (h.0)
+finite (link w r) (suc j) h = finite r j h.1
+
+checked_row : (strong : Bool) (budget : ℕ) (m : Raw) (i j : ℕ) (x : Vec) → j <ₙ len m → check strong budget i m x →
+    row strong budget (N.◌+◌ i j) (item m j).0 (item m j).1 x
+checked_row strong budget end i j x h c = absurd omega
+checked_row strong budget (link r rs) i zero x h c = rw (Nadd i) c.0
+checked_row strong budget (link r rs) i (suc j) x h c =
+    let eq : N.◌+◌ i (suc j) ≡ N.◌+◌ (suc i) j = omega in
+    rw eq (checked_row strong budget rs (suc i) j x omega c.1)
+
+-- Bound the sum of coefficient magnitudes in units of 2^-52.
+mass_bound : (n : ℕ) (a : Seq ℕ) → len a ≡ n → small a →
+    scale * sum n (λ j. abs (coeff n a j)) ≤ nat (mass a)
+mass_bound zero end h s = lin tt (reify atom) unfold follows in tt
+mass_bound zero (link a r) h s = absurd omega
+mass_bound (suc n) end h s = absurd omega
+mass_bound (suc n) (link a r) h s =
+    let l = (estimate a (omega (s.0))).2 in
+    let g = rw (abs-mul ℚ_algebra scale, abs_of_nonneg ℚ_algebra scale
+                   (lin scale_pos (reify atom) unfold follows in tt)) at l in
+    rw (fst_eq n, nat-add (N.◌+◌ (units a) 1) (mass r))
+       (lin (g & mass_bound n r omega s.1) (reify atom) unfold follows in tt)
+
+add_z : (a b : Z) → z (add a b) ≡ z a + z b
+add_z a b = rw (nat-add a.0, nat-add a.1) (lin tt (reify atom) unfold follows in tt)
+
+term : (a : ℕ) (b : Z) → field a <ₙ 2047 →
+    abs (scale * scale * (val (f a) * (z b * bit 52)) -
+      z (product (q a) b)) ≤ nat (N.◌+◌ b.0 b.1)
+term a b h =
+    let eq : scale * scale * (val (f a) * (z b * bit 52)) -
+              z (product (q a) b) ≡ (scaled a - z (q a)) * z b =
+           lin (multiple (scaled a * z b) (inverse 52) & prod (q a) b)
+               (reify atom) unfold follows in tt in
+    let t : abs (z b) ≤ nat (N.◌+◌ b.0 b.1) = rw (nat-add b.0)
+          (abs-≤ ℚ_algebra _ _ (lin (nonneg b.1) (reify atom) unfold follows in tt)
+                                 (lin (nonneg b.0) (reify atom) unfold follows in tt)) in
+    rw (eq, abs-mul ℚ_algebra)
+       (lin ((estimate a h).0 ✕ abs_nonneg ℚ_algebra (z b) & t) (reify atom) unfold follows in tt)
+
+abbrev total : (n : ℕ) → Seq ℕ → Vec → ℚ
+total n a x = sum n (λ j. coeff n a j * decode (result n 52 x) j)
+
+dot_bound : (n : ℕ) (a : Seq ℕ) (x : Vec) → len a ≡ n → len x ≡ n → small a →
+    abs (scale * scale * total n a x - z (dot a x)) ≤ nat (cost x)
+dot_bound zero end end l k s = abs-≤ ℚ_algebra _ _ (lin tt (reify atom) unfold follows in tt)
+                                             (lin tt (reify atom) unfold follows in tt)
+dot_bound zero end (link b v) l k s = absurd omega
+dot_bound zero (link a r) x l k s = absurd omega
+dot_bound (suc n) end x l k s = absurd omega
+dot_bound (suc n) (link a r) end l k s = absurd omega
+dot_bound (suc n) (link a r) (link b v) l k s =
+    let t = term a b (omega (s.0)) in
+    let y = dot_bound n r v omega omega s.1 in
+    let p = product (q a) b in
+    rw (fst_eq n, digit b, add_z p (dot r v), nat-add (N.◌+◌ b.0 b.1) (cost v))
+      (abs-≤ ℚ_algebra _ _
+        (lin (t & y & ≤-abs ℚ_algebra (scale * scale * (val (f a) * (z b * bit 52)) - z p) &
+              ≤-abs ℚ_algebra (scale * scale * total n r v - z (dot r v))) (reify atom) unfold follows in tt)
+        (lin (t & y & neg-≤-abs ℚ_algebra (scale * scale * (val (f a) * (z b * bit 52)) - z p) &
+              neg-≤-abs ℚ_algebra (scale * scale * total n r v - z (dot r v))) (reify atom) unfold follows in tt))
+
+-- Translate the comparison made with two unsigned accumulators.
+compare : (budget l r : ℕ) (u : Z) (c : ℕ) →
+    N.◌+◌ (N.◌+◌ (N.◌+◌ l (N.◌*◌ u.1 one)) c) one ≤ₙ
+       N.◌+◌ (N.◌+◌ r (N.◌*◌ u.0 one)) budget →
+    z (l,r) - scale * z u + nat c + scale ≤ nat budget
+compare budget l r u c h =
+    let t = rw (nat-add _ one, nat-add _ budget, nat-add _ c,
+             nat-add l, nat-add r, nat-mul u.1, nat-mul u.0) at (nat_mono _ _ h) in
+    lin t (reify atom) unfold follows in tt
+
+residual : (strong : Bool) (budget : ℕ) (n i : ℕ) (a : Seq ℕ) (b : ℕ) (x : Vec) (eps : ℚ) →
+    len x ≡ n → row strong budget i a b x → nat budget ≤ scale * scale * eps →
+    abs (total n a x - val (f b)) ≤ eps
+residual strong budget n i a b x eps size h pos =
+    let err = scale * scale * total n a x - z (dot a x) in
+    let err_b = scaled b - z (q b) in
+    let u = dot a x in
+    let v = q b in
+    let d = dot_bound n a x (h.0 ∙ size) size h.1 in
+    let g = (estimate b (omega (h.2))).0 in
+    let p = compare budget u.0 u.1 v (cost x) h.5 in
+    let r = compare budget u.1 u.0 (v.1,v.0) (cost x) h.6 in
+    abs-≤ ℚ_algebra _ _
+       (mul_cancel ℚ_algebra _ _ _ scale_pos (mul_cancel ℚ_algebra _ _ _ scale_pos
+         (lin (p & pos & d & ≤-abs ℚ_algebra err & g ✕ scale_pos &
+              neg-≤-abs ℚ_algebra err_b ✕ scale_pos) (reify atom) unfold follows in tt)))
+       (mul_cancel ℚ_algebra _ _ _ scale_pos (mul_cancel ℚ_algebra _ _ _ scale_pos
+         (lin (r & pos & d & neg-≤-abs ℚ_algebra err & g ✕ scale_pos &
+              ≤-abs ℚ_algebra err_b ✕ scale_pos) (reify atom) unfold follows in tt)))
+
+-- The existing elimination theorem is used only as a mathematical
+-- existence result. No arbitrary-precision elimination runs on this path.
+pub unique : (m : Raw) (e : ℕ) → OK m e → ¬ (FV.Solver.Gaussian.Null (len m) (rows m)) → Unique (original m)
+unique m e ok nonsingular =
+    let n = len m in
+    let t = gauss n (rows m) in
+    let h = gaussian n (rows m) (height m) (widths m e ok) in
+    elim (nil_case (eqb t.0.0 t.0.1)) [
+       inl eq ↦ absurd (nonsingular (h.0 grind_qf))
+     | inr ne ↦ let (x,sat,only,fit) = h.1 grind_qf in
+         (x,(λ i. lin (forward m e ok x 𝟙 sat i) (reify atom) unfold follows in tt),
+            λ y hy. only y (backward m e ok y hy)) ]
+
+mod _ (strong : Bool) (m : Raw) (e : ℕ) (x : Vec) (h : accepted strong m e x) where
+  abbrev n : ℕ
+  n = len m
+  abbrev s : FV.Solver.Model.System n
+  s = original m
+
+  cert : (i : Fin n) → row strong (limit e) i.val (item m i.val).0 (item m i.val).1 x
+  cert i =
+      let eq : N.◌+◌ 0 i.val ≡ i.val = omega in
+      rw eq at (checked_row strong (limit e) m 0 i.val x (is_lt i) h.5)
+
+  tol : nat (limit e) ≤ scale * scale * val (f e)
+  tol = tolerance e h.2 h.3 h.4
+
+  ok : OK m e
+  ok =
+      let pos : 𝟘 ≤ val (f e) =
+            mul_cancel ℚ_algebra _ _ _ scale_pos (mul_cancel ℚ_algebra _ _ _ scale_pos
+              (lin (tol & nonneg (limit e)) (reify atom) unfold follows in tt)) in
+      ((λ i. (cert i).0 ∙ sym h.1), (((word e h.4).0,pos),
+       (h.0,(λ i j. (word _ (finite _ j.val (cert i).1)).0),
+            λ i. (word (item m i.val).1 (omega ((cert i).2))).0)))
+
+  diagonal : (i : Fin n) →
+      nat (units (get 0 (item m i.val).0 i.val)) ≤ scale * abs (coefficients s i i)
+  diagonal i =
+      let a = get 0 (item m i.val).0 i.val in
+      rw (abs-mul ℚ_algebra scale, abs_of_nonneg ℚ_algebra scale
+              (lin scale_pos (reify atom) unfold follows in tt)) at
+          (estimate a (finite _ i.val (cert i).1)).1
+
+  dom : strong ≡ true → Dominant (coefficients s)
+  dom yes_dom i =
+      let a = (item m i.val).0 in
+      let d = units (get 0 a i.val) in
+      let step : N.◌+◌ (mass a) 1 ≤ₙ N.◌+◌ d d = omega ((cert i).4 yes_dom) in
+      let lt = rw (nat-add (mass a),nat-add d) at (nat_mono _ _ step) in
+      let bound = mass_bound n a (ok.0 i) (cert i).1 in
+      λ bad. absurd (lin (lt & bound & diagonal i & bad ✕ scale_pos) (reify atom) unfold follows in tt)
+
+  nonsingular : ¬ (FV.Solver.Gaussian.Null n (rows m))
+  nonsingular = elim (nil_case strong) [
+     inl eq ↦ λ (x',sat,nz). regular n s (dom eq)
+        (x', (λ i. lin (forward m e ok x' 𝟘 sat i) (reify atom) unfold follows in tt), nz)
+   | inr ne ↦ full m (height m) (widths m e ok) (h.6 ne) ]
+
+  pub certified : Final m e (vector 52 x)
+  certified =
+      let y = decode (result n 52 x) in
+      let accuracy = bounded n (λ i. apply (coefficients s) y i - rhs s i)
+          (val (f e)) ok.1.0.1 (λ i. residual strong (limit e) n i.val _ _ x _ (sym h.1) (cert i) tol) in
+      complete m e (vector 52 x)
+        (ok,sym h.1,unique m e ok nonsingular,(ok.1.0,ok.1.1,accuracy),
+         λ id.
+           let (i,first,eq) = identity n s h.0 id in
+           let d = units (get 0 (item m i.val).0 i.val) in
+           let a = get 0 (item m i.val).0 i.val in
+           let ab : abs (scaled a) ≡ scale =
+                 rw (eq, abs-mul ℚ_algebra, abs_of_nonneg ℚ_algebra scale
+                   (lin scale_pos (reify atom) unfold follows in tt),
+                   abs_of_nonneg ℚ_algebra 𝟙 (lin tt (reify atom) unfold follows in tt))
+                      (lin tt (reify atom) unfold follows in tt) in
+           let l = estimate a (finite _ i.val (cert i).1) in
+           absurd ((cert i).3 first (nat_reflects d one (rw ab at l.1),
+                     nat_reflects one _ (rw ab at l.2))))

@@ -1,0 +1,174 @@
+-- Refinement from the native integer contract to the original residual,
+-- availability, identity and status obligations. No candidate-check premise.
+from Prim.Native.Nat use ℕ
+from FV.Solver.Cramer use incompatible, cramer, det, nullspace, root, row
+from FV.Solver.Contract use answer, system, Post, same, success
+from FV.Solver.Machine use
+    Z, minor, zero, copy_ok, core, usable, accepts, unpack, Reply, reject, flat, skip,
+    exact, approx
+from FV.Solver.NativeNumbers use
+    unit, value, z, cross, cancel, zero_eq, eq_zero, same_back, same_forward, division, digit, row_budget
+from FV.Solver.NativeInputs use checked, decode as word, eps_value, f, valid
+from FV.Solver.Model use System, Vector, Unique, Exact, coefficients, rhs, apply, distance, sum
+from FV.Solver.Clauses use Identity
+from FV.Solver.Positive use Request, Positive, Observation, solved, invalid, singular, inconclusive
+from FV.Solver.Precision use decode, Meets, Dyadic, row as error_row
+from FV.Solver.Tolerance use i, j, indices, both
+from RattleFloats.Ieee use Float
+from RattleFloats.Rounds use bit
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌
+from RattleFloats.Value use val
+from native.Fin use Fin
+from native.Int use diff
+from reals.Rational.Rat use abs, nat, ℚ, 𝟘, ◌*◌, ◌-◌, ◌≤◌
+from reals.Rational.RatLaws use mul-inv, ≤_trans, ℚ_algebra
+from reals.Solver.Order use max-≤
+from std.Path use ap, fun_ext, subst, sym, ◌∙◌, ◌≡◌
+
+budget_max : (x y : Vector 2) (e : ℚ) → 𝟘 ≤ e →
+    ((l : Fin 2) → abs (x l - y l) ≤ e) → distance x y ≤ e
+budget_max x y e pos each = rw (indices.0, indices.1)
+    (max-≤ ℚ_algebra _ _ _ (each i) (max-≤ ℚ_algebra _ _ _ (each j) pos))
+
+abbrev pub pair : ℕ → Z → Z → Dyadic 2
+pair k x y = answer k (diff x.0 x.1) (diff y.0 y.1)
+
+abbrev pub observe : Reply → Observation 2
+observe reject = invalid
+observe flat = singular
+observe skip = inconclusive
+observe (exact x y) = solved (pair 1074 x y)
+observe (approx k x y) = solved (pair k x y)
+
+abbrev pub Rep : System 2 → Z → Z → Z → Z → Z → Z → Type 0
+Rep s a b c d u v =
+    let m = coefficients s in
+    (m i i ≡ value a) × (m i j ≡ value b) × (m j i ≡ value c) × (m j j ≡ value d) ×
+    (rhs s i ≡ value u) × (rhs s j ≡ value v)
+
+mod _ (s : System 2) (a b c d u v : Z) (rep : Rep s a b c d u v) where
+  determinant : det s ≡ z (minor a b c d) * (unit * unit)
+  determinant = rw (rep.0, rep.1, rep.2, rep.3) (cross a b c d)
+
+  regular : ¬ (zero (minor a b c d)) → ¬ (det s ≡ 𝟘)
+  regular nz h = nz (eq_zero _ (cancel _ (sym determinant ∙ h)))
+
+  unchanged : copy_ok a b c d u v → Exact s (rhs s)
+  unchanged h = both _
+      (row s (rhs s) i ∙ rw (rep.0, rep.1, rep.4, rep.5) (same_forward a b u v u h.0))
+      (row s (rhs s) j ∙ rw (rep.2, rep.3, rep.4, rep.5) (same_forward c d u v v h.1))
+
+  nonidentity : ¬ (copy_ok a b c d u v) → ¬ (Identity s)
+  nonidentity miss id =
+      let x = sym (row s (rhs s) i) ∙ id (rhs s) i in
+      let y = sym (row s (rhs s) j) ∙ id (rhs s) j in
+      miss (same_back a b u v u (rw (rep.0, rep.1, rep.4, rep.5) at x),
+            same_back c d u v v (rw (rep.2, rep.3, rep.4, rep.5) at y))
+
+  ratios : ¬ (det s ≡ 𝟘) →
+      (z (minor a b c d) * root s i ≡ z (minor u b v d)) ×
+      (z (minor a b c d) * root s j ≡ z (minor a u c v))
+  ratios nz =
+      let m = coefficients s in
+      let r = rhs s in
+      let l = r i * m j j - m i j * r j in
+      let t = m i i * r j - r i * m j i in
+      let left : l ≡ z (minor u b v d) * (unit * unit) =
+            rw (rep.4, rep.3, rep.1, rep.5) (cross u b v d) in
+      let right : t ≡ z (minor a u c v) * (unit * unit) =
+            rw (rep.0, rep.5, rep.4, rep.2) (cross a u c v) in
+      let x : det s * root s i ≡ l =
+            lin (multiple l (mul-inv (det s) nz)) (reify atom) unfold follows in tt in
+      let y : det s * root s j ≡ t =
+            lin (multiple t (mul-inv (det s) nz)) (reify atom) unfold follows in tt in
+      let cancel_ratio : (q : ℚ) (numer : Z) → det s * q ≡ z numer * (unit * unit) →
+            z (minor a b c d) * q ≡ z numer =
+            λ q numer h.
+              let e = cancel (z (minor a b c d) * q - z numer)
+                    (lin (multiple q determinant & h) (reify atom) unfold follows in tt) in
+              lin e (reify atom) unfold follows in tt in
+      (cancel_ratio _ _ (x ∙ left), cancel_ratio _ _ (y ∙ right))
+
+  pub entry : (eps : Float) (e : ℕ) → Request eps s → val eps ≡ nat e * unit →
+      (out : Reply) → core a b c d u v e out → Post eps s (observe out)
+  entry eps e req tol reject h = absurd h
+  entry eps e req tol flat h =
+      (req, nullspace s (lin (determinant & multiple (unit * unit) (zero_eq _ h))
+                             (reify atom) unfold follows in tt))
+  entry eps e req tol skip h =
+      (req, (λ pos. pos.1 (lin (tol & multiple unit (ap nat h.2)) (reify atom) unfold follows in tt)),
+       nonidentity h.1)
+  entry eps e req tol (exact x y) h =
+      let uni = cramer s (regular h.0) in
+      let orig = unchanged h.1 in
+      let eq : (l : Fin 2) → decode (pair 1074 x y) l ≡ rhs s l =
+            both _ (rw (h.2, digit u) (sym rep.4)) (rw (h.3, digit v) (sym rep.5)) in
+      let good = subst (λ w. distance w (rhs s) ≤ val eps)
+            (sym (fun_ext orig)) (same eps (rhs s) req.0.1) in
+      ((root s, uni.0, uni.1), (req.0, req.1,
+        subst (λ w. distance (apply (coefficients s) w) (rhs s) ≤ val eps) (sym (fun_ext eq)) good),
+        λ _. eq)
+  entry eps e req tol (approx k x y) h =
+      let root_ok = cramer s (regular h.0) in
+      let r = ratios (regular h.0) in
+      let sol = pair k x y in
+      let near : (l : Fin 2) → abs (decode sol l - root s l) ≤ bit k =
+            both _ (rw (digit x) (division _ _ k x _ h.0 r.0 h.5))
+                   (rw (digit y) (division _ _ k y _ h.0 r.1 h.6)) in
+      let m = coefficients s in
+      let budget : (l : Fin 2) → sum 2 (λ t. abs (m l t)) * bit k ≤ val eps =
+            both _ (rw (indices.0, indices.1, rep.0, rep.1, tol) (row_budget a b e k h.3))
+                   (rw (indices.0, indices.1, rep.2, rep.3, tol) (row_budget c d e k h.4)) in
+      let each : (l : Fin 2) → abs (apply m (decode sol) l - rhs s l) ≤ val eps =
+            λ l. rw (← root_ok.0 l) (≤_trans _ _ _
+              (error_row 2 (m l) (root s) (decode sol) (bit k) near) (budget l)) in
+      let bound : distance (apply m (decode sol)) (rhs s) ≤ val eps =
+            budget_max _ _ _ req.0.1 each in
+      ((root s, root_ok.0, root_ok.1), (req.0, req.1, bound), λ id. absurd (nonidentity h.1 id))
+
+-- Contract of the native function on the original binary64 arguments.
+abbrev pub Contract : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Reply → Type 0
+Contract a b c d u v e r = Post (f e) (system a b c d u v) (observe r)
+
+regular_input : (a b c d u v e : ℕ) → (r : Reply) → usable a b c d u v e →
+    core (unpack a) (unpack b) (unpack c) (unpack d) (unpack u) (unpack v) (unpack e).0 r →
+    Contract a b c d u v e r
+regular_input a b c d u v e r h =
+    entry (system a b c d u v) (unpack a) (unpack b) (unpack c) (unpack d) (unpack u) (unpack v)
+        ((word a h.0).1, (word b h.1).1, (word c h.2).1, (word d h.3).1, (word u h.4).1, (word v h.5).1)
+        (f e) (unpack e).0 (valid a b c d u v e h) (eps_value e h.6 h.7) r
+
+pub refine : (a b c d u v e : ℕ) (r : Reply) →
+    accepts a b c d u v e r → Contract a b c d u v e r
+refine a b c d u v e reject h = λ req. h (checked a b c d u v e req)
+refine a b c d u v e flat h = regular_input a b c d u v e flat h.0 h.1
+refine a b c d u v e skip h = regular_input a b c d u v e skip h.0 h.1
+refine a b c d u v e (exact x y) h = regular_input a b c d u v e (exact x y) h.0 h.1
+refine a b c d u v e (approx k x y) h = regular_input a b c d u v e (approx k x y) h.0 h.1
+
+-- A direct consequence at the call site. No reference solver or
+-- certificate is among the hypotheses.
+pub guaranteed : (a b c d u v e : ℕ) (r : Reply) → Contract a b c d u v e r →
+    Positive (f e) → FV.Solver.Model.Valid (system a b c d u v) → Unique (system a b c d u v) →
+    (x : Dyadic 2) × (observe r ≡ solved x) × Meets (f e) (system a b c d u v) x
+guaranteed a b c d u v e r contract pos ok unique =
+    let s = system a b c d u v in
+    let (x, eq) = success (f e) s (pos.0, ok) (λ h. incompatible s h unique) (λ no _. no pos)
+                        (observe r) contract in
+    let h : Post (f e) s (solved x) = subst (Post (f e) s) eq contract in
+    (x, eq, h.1)
+
+-- Public API. Both solution paths return an actual scale and two signed
+-- values. Completeness is explicit in the postcondition of the Rattle call.
+abbrev pub Final : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Observation 2 → Type 0
+Final a b c d u v e o =
+    let s = system a b c d u v in
+    Post (f e) s o ×
+    (Positive (f e) → FV.Solver.Model.Valid s → Unique s →
+       (x : Dyadic 2) × (o ≡ solved x) × Meets (f e) s x)
+
+pub final_result : (a b c d u v e : ℕ) (r : Reply) (o : Observation 2) →
+    accepts a b c d u v e r → o ≡ observe r → Final a b c d u v e o
+final_result a b c d u v e r o h eq =
+    let post = refine a b c d u v e r h in
+    subst (Final a b c d u v e) (sym eq) (post, guaranteed a b c d u v e r post)

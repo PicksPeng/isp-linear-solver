@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "solve",
+    logic = "//native:full",
+    deps = ["//native:exact", "@rattle//library/std"],
+)

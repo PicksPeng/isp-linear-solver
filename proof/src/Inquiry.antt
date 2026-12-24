@@ -1,0 +1,53 @@
+-- A small instance of ISP's named withdrawal. All policies here are illustrative.
+from FV.Reduction use Valid, left, right
+from RattleIeee.Compare use eq
+from RattleIeee.Float use Float, fin, neg
+from RattleIntegers.Integer use pos
+from std.Bool use false, false≢true, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, ◌≡◌
+
+abbrev pub big : Float
+big = fin false 1 (pos 53)
+
+abbrev pub one : Float
+one = fin false 1 (pos 0)
+
+abbrev pub Program : Type 0
+Program = Float → Float → Float → Float
+
+-- S allows either order at each call. A fixes the right-associated order.
+abbrev pub S : Program → Type 0
+S p = (a b c : Float) → Valid a b c → (p a b c ≡ left a b c) ⊎ (p a b c ≡ right a b c)
+
+abbrev pub A : Program → Type 0
+A p = (a b c : Float) → Valid a b c → p a b c ≡ right a b c
+
+-- The observable Q asks for a one on this single cancellation input.
+abbrev pub Q : Program → Type 0
+Q p = eq (p big one (neg big)) one ≡ true
+
+pub sample_valid : Valid big one (neg big)
+sample_valid = (tt, tt)
+
+pub candidate : S right × A right × Q right
+candidate = ((λ _ _ _ _. inr refl), (λ _ _ _ _. refl), refl)
+
+pub derive : (p : Program) → S p × A p → Q p
+derive p contract = ap (λ x. eq x one) (contract.1 big one (neg big) sample_valid)
+
+pub retain : (p : Program) → S p × A p → S p × A p × Q p
+retain p contract = (contract.0, contract.1, derive p contract)
+
+pub forget : (p : Program) → S p × A p × Q p → S p × A p
+forget p contract = (contract.0, contract.1)
+
+pub left_zero : left big one (neg big) ≡ fin false 0 (pos 0)
+left_zero = refl
+
+-- After dropping A, left witnesses the strict difference between S and S × Q.
+pub witness : S left × (¬ (Q left))
+witness = ((λ _ _ _ _. inl refl), false≢true)
+
+pub after_withdrawal : ¬ ((p : Program) → S p → Q p)
+after_withdrawal claim = witness.1 (claim left witness.0)

@@ -1,0 +1,91 @@
+-- The numerical interface consists of seven IEEE binary64 words and either
+-- a status or the grid exponent and both signed integers in difference form.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from FV.Solver.Model use System, Unique, Valid
+from FV.Solver.Positive use
+    Observation, Program, Target, Positive, solved, invalid, singular, inconclusive, fault,
+    arithmetic_fault, diverged
+from FV.Solver.Precision use Dyadic, Meets
+from FV.Solver.Evaluate use
+    Output, solution, bad, degenerate, undecided, unexpected, system, answer, display
+from FV.Solver.Solve use Post, solve, run, verified, graph
+from FV.Solver.Tolerance use both, i, j
+from RattleFloats.Ieee use binary64, of_bits, to_bits, Float
+from RattleSep.Proofs.Ieee.Bits use to_bits-of_bits
+from native.Int use diff, diff-up-down, up, down
+from std.Path use fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Reconstruct the caller-visible value. Unexpected tags count as faults.
+abbrev pub read : Output → Observation 2
+read bad = invalid
+read degenerate = singular
+read undecided = inconclusive
+read (solution k xp xn yp yn) = solved (answer k (diff xp xn) (diff yp yn))
+read unexpected = fault
+
+pub word_exact : (w : ℕ) → w < 2 ^ 64 → to_bits binary64 (of_bits binary64 w) ≡ w
+word_exact w = to_bits-of_bits binary64 w
+
+pub solution_exact : (x : Dyadic 2) → read (display (solved x)) ≡ solved x
+solution_exact x =
+    let r = answer x.places (diff (up (x.digits i)) (down (x.digits i)))
+                            (diff (up (x.digits j)) (down (x.digits j))) in
+    let fields : r.digits ≡ x.digits =
+          fun_ext (both (λ l. r.digits l ≡ x.digits l)
+            (diff-up-down (x.digits i)) (diff-up-down (x.digits j))) in
+    λ t. solved (record { places = x.places; digits = fields t })
+
+roundtrip : (eps : Float) (s : System 2) (o : Observation 2) →
+    Post eps s o → read (display o) ≡ o
+roundtrip eps s (solved x) h = solution_exact x
+roundtrip eps s invalid h = refl
+roundtrip eps s singular h = refl
+roundtrip eps s inconclusive h = refl
+roundtrip eps s fault h = absurd h
+roundtrip eps s arithmetic_fault h = absurd h
+roundtrip eps s diverged h = absurd h
+
+abbrev pub emit : Float → System 2 → Output
+emit eps s = display (solve eps s)
+
+pub lossless : (eps : Float) (s : System 2) → read (emit eps s) ≡ solve eps s
+lossless eps s = roundtrip eps s (solve eps s) (run eps s).1
+
+-- Apply the original contract without changing any clause for serialization.
+abbrev pub returned : Program 2
+returned eps s o = read (emit eps s) ≡ o
+
+pub end_to_end : Target returned
+end_to_end =
+    let eq : returned ≡ graph =
+          λ t eps s o. lossless eps s t ≡ o in
+    subst Target (sym eq) verified
+
+abbrev pub execute : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Output
+execute a b c d u v e = emit (of_bits binary64 e) (system a b c d u v)
+
+pub correct : (a b c d u v e : ℕ) →
+    Post (of_bits binary64 e) (system a b c d u v) (read (execute a b c d u v e))
+correct a b c d u v e =
+    let eps = of_bits binary64 e in
+    let s = system a b c d u v in
+    subst (Post eps s) (sym (lossless eps s)) (run eps s).1
+
+pub complete : (a b c d u v e : ℕ) →
+    Positive (of_bits binary64 e) → Valid (system a b c d u v) → Unique (system a b c d u v) →
+    (x : Dyadic 2) × (read (execute a b c d u v e) ≡ solved x) ×
+    Meets (of_bits binary64 e) (system a b c d u v) x
+complete a b c d u v e pos valid unique =
+    FV.Solver.Positive.every_run returned end_to_end (of_bits binary64 e) (system a b c d u v)
+      pos valid unique _ refl
+
+-- A separate transport check for the host, with the same word ordering.
+-- A certificate is valid only for the exact observation handed back.
+pub delivered : (a b c d u v e : ℕ) (o : Observation 2) →
+    read (execute a b c d u v e) ≡ o → Post (of_bits binary64 e) (system a b c d u v) o
+delivered a b c d u v e o h =
+    subst (Post (of_bits binary64 e) (system a b c d u v)) h (correct a b c d u v e)
+
+pub transports : (eps : Float) (s : System 2) (o : Observation 2) →
+    graph eps s o → returned eps s o
+transports eps s o eq = lossless eps s ∙ eq

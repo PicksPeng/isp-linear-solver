@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.reduction.crate.needs use sum3-needs
+from std.Path use refl
+
+pub sum3 {𝓁} : sum3-needs {𝓁}
+sum3 = record {
+  not_nan_add-result = λ known. known.requires.0;
+  not_nan_add-result-2 = λ known. known.requires.1;
+  returns = λ _. refl;
+}

@@ -1,0 +1,55 @@
+-- Independent executable reference for the full 2x2 domain of revision 0.4.
+from FV.Solver.Clauses use Identity
+pub from FV.Solver.Contract use Post
+from FV.Solver.Contract use same, post_to_target
+from FV.Solver.Cramer use det, root, cramer, nullspace
+from FV.Solver.Inputs use approximation, same_rounding, already, check, copy, faithful
+from FV.Solver.Model use System, Unique, Exact, coefficients, rhs, apply, distance
+from FV.Solver.Positive use Target, Request, Program, Observation, solved, invalid, singular, inconclusive
+from FV.Solver.Precision use Meets, decode, rounded_meets
+from RattleFloats.Ieee use Float
+from RattleFloats.Value use val
+from native.Rat use ℚ_discrete, <_dec
+from reals.Rational.Rat use 𝟘, ◌≤◌
+from std.Logic use inl, inr
+from std.Path use fun_ext, refl, subst, sym, ◌≡◌
+
+abbrev Certified : Float → System 2 → Type 0
+Certified eps s = (o : Observation 2) × Post eps s o
+
+pub copied : (eps : Float) (s : System 2) → Request eps s → Exact s (rhs s) → Meets eps s (copy s)
+copied eps s req exact =
+    let eq : decode (copy s) ≡ rhs s = fun_ext (faithful s req.1) in
+    let ax : apply (coefficients s) (rhs s) ≡ rhs s = fun_ext exact in
+    (req.0, req.1, subst (λ y. distance (apply (coefficients s) y) (rhs s) ≤ val eps) (sym eq)
+      (subst (λ y. distance y (rhs s) ≤ val eps) (sym ax) (same eps (rhs s) req.0.1)))
+
+abbrev pub run : (eps : Float) (s : System 2) → Certified eps s
+run eps s = elim (check eps s) [
+    no bad ↦ (invalid, bad)
+  | yes req ↦ elim (ℚ_discrete (det s) 𝟘) [
+      yes zero ↦ (singular, (req, nullspace s zero))
+    | no nz ↦
+        let h = cramer s nz in
+        let unique : Unique s = (root s, h.0, h.1) in
+        elim (already s) [
+          yes exact ↦ (solved (copy s), (unique, copied eps s req exact, λ _. faithful s req.1))
+        | no miss ↦
+            let nonid : ¬ (Identity s) = λ h. miss (h (rhs s)) in
+            elim (<_dec 𝟘 (val eps)) [
+              inr stop ↦ (inconclusive, (req, (λ p. stop p.1), nonid))
+            | inl pos ↦ (solved (approximation eps s (root s)),
+                (unique, subst (Meets eps s) (same_rounding eps s (root s))
+                    (rounded_meets eps s (root s) req.0 pos req.1 unique.1), λ id. absurd (nonid id))) ] ] ] ]
+
+abbrev pub solve : Float → System 2 → Observation 2
+solve eps s = (run eps s).0
+
+abbrev pub graph : Program 2
+graph eps s o = solve eps s ≡ o
+
+pub certified : (eps : Float) (s : System 2) (o : Observation 2) → graph eps s o → Post eps s o
+certified eps s o h = subst (Post eps s) h (run eps s).1
+
+pub verified : Target graph
+verified = post_to_target graph (λ eps s. (solve eps s, refl)) certified

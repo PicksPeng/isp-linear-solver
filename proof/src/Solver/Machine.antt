@@ -1,0 +1,81 @@
+-- The exact contract imported by the Rattle kernel. A signed quantity
+-- is the difference of two unbounded natural numbers.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌%◌, ◌/◌, ◌^◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use cond
+from std.Path use ◌≡◌
+
+abbrev pub Z : Type 0
+Z = ℕ × ℕ
+
+abbrev pub field : ℕ → ℕ
+field w = w % (2 ^ 63) / (2 ^ 52)
+
+abbrev pub mag : ℕ → ℕ
+mag w = let e = field w in
+    (w % (2 ^ 52) + cond (eqb e 0) 0 (2 ^ 52)) * 2 ^ (e - 1)
+
+abbrev pub unpack : ℕ → Z
+unpack w = cond (leb (2 ^ 63) w) (0, mag w) (mag w, 0)
+
+abbrev pub product : Z → Z → Z
+product x y = (x.0 * y.0 + x.1 * y.1, x.0 * y.1 + x.1 * y.0)
+
+abbrev pub minor : Z → Z → Z → Z → Z
+minor a b c d =
+    let x = product a d in
+    let y = product b c in
+    (x.0 + y.1, x.1 + y.0)
+
+abbrev pub bound : Z → ℕ → ℕ → Z → Type 0
+bound x d p q =
+    (q.0 * d + x.1 * p ≤ q.1 * d + x.0 * p) ×
+    (q.1 * d + x.0 * p < q.0 * d + x.1 * p + d)
+
+abbrev pub ratio : Z → Z → ℕ → Z → Type 0
+ratio x d k q = cond (ltb d.1 d.0)
+    (bound x (d.0 - d.1) (2 ^ k) q)
+    (bound (x.1, x.0) (d.1 - d.0) (2 ^ k) q)
+
+abbrev pub mass : Z → Z → ℕ
+mass x y = x.0 + x.1 + (y.0 + y.1)
+
+abbrev pub same : Z → Z → Z → Z → Z → Type 0
+same a b u v w =
+    let x = product a u in
+    let y = product b v in
+    x.0 + y.0 + w.1 * 2 ^ 1074 ≡ x.1 + y.1 + w.0 * 2 ^ 1074
+
+abbrev pub copy_ok : Z → Z → Z → Z → Z → Z → Type 0
+copy_ok a b c d u v = same a b u v u × same c d u v v
+
+pub data Reply : Type 0 where
+  reject flat skip : Reply
+  exact : Z → Z → Reply
+  approx : ℕ → Z → Z → Reply
+
+abbrev pub usable : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+usable a b c d u v e =
+    (field a < 2047) × (field b < 2047) × (field c < 2047) × (field d < 2047) ×
+    (field u < 2047) × (field v < 2047) × (field e < 2047) × ((unpack e).1 ≡ 0)
+
+abbrev pub zero : Z → Type 0
+zero x = x.0 ≡ x.1
+
+abbrev pub core : Z → Z → Z → Z → Z → Z → ℕ → Reply → Type 0
+core a b c d u v e reject = ⊥
+core a b c d u v e flat = zero (minor a b c d)
+core a b c d u v e skip =
+    (¬ (zero (minor a b c d))) × (¬ (copy_ok a b c d u v)) × (e ≡ 0)
+core a b c d u v e (exact x y) =
+    (¬ (zero (minor a b c d))) × copy_ok a b c d u v × (x ≡ u) × (y ≡ v)
+core a b c d u v e (approx k x y) =
+    let det = minor a b c d in
+    (¬ (zero det)) × (¬ (copy_ok a b c d u v)) × (0 < e) ×
+    (mass a b < e * 2 ^ k) × (mass c d < e * 2 ^ k) ×
+    ratio (minor u b v d) det k x × ratio (minor a u c v) det k y
+
+abbrev pub accepts : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Reply → Type 0
+accepts a b c d u v e reject = ¬ (usable a b c d u v e)
+accepts a b c d u v e r = usable a b c d u v e ×
+    core (unpack a) (unpack b) (unpack c) (unpack d) (unpack u) (unpack v) (unpack e).0 r

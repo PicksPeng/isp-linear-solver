@@ -1,0 +1,155 @@
+use Prim.Native.Nat as N
+from Prim.Native.Nat use ℕ, zero, suc, ◌<◌ as ◌<ₙ◌, ◌≤◌ as ◌≤ₙ◌, ◌^◌
+from FV.Solver.Square use Seq, get, Raw, Vec, link, end, len, item, original, result, Output, bad, deficient, unknown, vector
+from FV.Solver.Relative use Valid, Both, Sound, Final
+from FV.Solver.RelativeRun use cap, peak, matrix, row_total, input_scale
+from FV.Solver.SquareInputs use sign
+from FV.Solver.NativeInputs use f, finite, eps_value, decode as read
+from FV.Solver.NativeNumbers use unit, value, nonneg, inverse
+from FV.Solver.Machine use mag, field, unpack
+from FV.Solver.Model use sum, norm, matrix_norm, rhs, apply, coefficients, distance
+from FV.Solver.Precision use decode
+from FV.Solver.Gaussian use nil_case, f0, fst_eq
+from FV.Solver.Contract use incompatible
+from RattleFloats.Proofs.RoundRat use bit_pos
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌, ◌✕◌
+from RattleFloats.Value use val
+from native.Fin use Fin, succ
+from native.Bool use leb, ltb
+from reals.Rational.Rat use nat, ℚ, abs, 𝟘, ◌+◌, ◌*◌, ◌≤◌
+from reals.Rational.RatLaws use nat-add, nat-mul, nat_mono, nat_reflects, ℚ_algebra
+from reals.Solver.Order use abs_of_nonneg, ≤-max_left, ≤-max_right, max-≤, ≤-abs, neg-≤-abs, abs-≤
+from std.Bool use Bool, cond, true, false
+from std.Logic use inl, inr
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+pub complete : (m : Raw) (a r : ℕ) (o : Output) → Sound m a r o → Final m a r o
+complete m a r bad h = (h,λ ok. absurd (h ok))
+complete m a r deficient h = (h,λ _ _ _ u. absurd (incompatible (original m) h.1 u))
+complete m a r unknown h = (h,λ _ p q. absurd (h.1 (p,q)))
+complete m a r (vector k v) h = (h,λ _ _ _ _. (k,v,refl,h.1,h.3))
+
+pub magnitude : (s : Bool) (v : ℕ) →
+    abs (value (cond s (0,v) (v,0))) ≡ nat v * unit
+magnitude true v =
+    let x = value (0,v) in
+    let pos = nonneg v ✕ bit_pos 1074 in
+    let hi = abs-≤ ℚ_algebra x (nat v * unit) (lin pos (reify atom) unfold follows in tt)
+               (lin pos (reify atom) unfold follows in tt) in
+    lin (hi & neg-≤-abs ℚ_algebra x) (reify atom) unfold follows in tt
+magnitude false v =
+    let x = value (v,0) in
+    let pos = nonneg v ✕ bit_pos 1074 in
+    let hi = abs-≤ ℚ_algebra x (nat v * unit) (lin pos (reify atom) unfold follows in tt)
+               (lin pos (reify atom) unfold follows in tt) in
+    lin (hi & ≤-abs ℚ_algebra x) (reify atom) unfold follows in tt
+
+pub peak_eq : (m : Raw) → ((i : Fin (len m)) → field (item m i.val).1 <ₙ 2047) →
+    norm (len m) (rhs (original m)) ≡ nat (peak m) * unit
+peak_eq end h = lin tt (reify atom) unfold follows in tt
+peak_eq (link v rs) h =
+    let u = mag v.1 in
+    let w = peak rs in
+    let x = abs (val (f v.1)) in
+    let y = norm (len rs) (rhs (original rs)) in
+    let head : x ≡ nat u * unit = ap abs (read v.1 (h (f0 _))).1 ∙ magnitude (leb (2 ^ 63) v.1) u in
+    let tail = peak_eq rs (λ i. h (succ i)) in
+    let p = ≤-max_left ℚ_algebra x y in
+    let q = ≤-max_right ℚ_algebra x y in
+    elim (nil_case (ltb u w)) [
+      inl lt ↦
+        let c = nat_mono u w (grind_qf) in
+        let xy : x ≤ y = lin (c ✕ bit_pos 1074 & head & tail) (reify atom) unfold follows in tt in
+        rw (fst_eq (len rs),lt) (lin (q & max-≤ ℚ_algebra x y y xy (lin tt (reify atom) unfold follows in tt) & tail)
+            (reify atom) unfold follows in tt)
+    | inr ge ↦
+        let c = nat_mono w u (grind_qf) in
+        let yx : y ≤ x = lin (c ✕ bit_pos 1074 & head & tail) (reify atom) unfold follows in tt in
+        rw (fst_eq (len rs),ge) (lin (p & max-≤ ℚ_algebra x y x (lin tt (reify atom) unfold follows in tt) yx & head)
+            (reify atom) unfold follows in tt) ]
+
+-- Summing magnitudes computes the absolute row sum, including signed zeros.
+pub row_eq : (xs : Seq ℕ) (n : ℕ) → len xs ≡ n →
+    ((j : Fin n) → field (get 0 xs j.val) <ₙ 2047) →
+    sum n (λ j. abs (val (f (get 0 xs j.val)))) ≡ nat (row_total xs) * unit
+row_eq end zero size h = lin tt (reify atom) unfold follows in tt
+row_eq end (suc n) size h = absurd omega
+row_eq (link a xs) zero size h = absurd omega
+row_eq (link a xs) (suc n) size h =
+    let head = ap abs (read a (h (f0 _))).1 ∙ magnitude (leb (2 ^ 63) a) (mag a) in
+    let tail = row_eq xs n omega (λ j. h (succ j)) in
+    rw (fst_eq n, nat-add (mag a) (row_total xs))
+        (lin (head & tail) (reify atom) unfold follows in tt)
+
+-- Keep the column count fixed when taking the maximum over the remaining rows.
+matrix_eq : (m : Raw) (n : ℕ) →
+    ((i : Fin (len m)) → len (item m i.val).0 ≡ n) →
+    ((i : Fin (len m)) (j : Fin n) → field (get 0 (item m i.val).0 j.val) <ₙ 2047) →
+    norm (len m) (λ i. sum n (λ j. abs (val (f (get 0 (item m i.val).0 j.val))))) ≡
+       nat (matrix m) * unit
+matrix_eq end n size h = lin tt (reify atom) unfold follows in tt
+matrix_eq (link v rs) n size h =
+    let u = row_total v.0 in
+    let w = matrix rs in
+    let x = abs (sum n (λ j. abs (val (f (get 0 v.0 j.val))))) in
+    let y = norm (len rs) (λ i. sum n (λ j. abs (val (f (get 0 (item rs i.val).0 j.val))))) in
+    let head : x ≡ nat u * unit =
+        rw (row_eq v.0 n (size (f0 _)) (h (f0 _)))
+            (abs_of_nonneg ℚ_algebra _ (lin (nonneg u ✕ bit_pos 1074) (reify atom) unfold follows in tt)) in
+    let tail = matrix_eq rs n (λ i. size (succ i)) (λ i. h (succ i)) in
+    let p = ≤-max_left ℚ_algebra x y in
+    let q = ≤-max_right ℚ_algebra x y in
+    elim (nil_case (ltb u w)) [
+      inl lt ↦
+        let c = nat_mono u w (grind_qf) in
+        let xy : x ≤ y = lin (c ✕ bit_pos 1074 & head & tail) (reify atom) unfold follows in tt in
+        rw (fst_eq (len rs),lt) (lin (q & max-≤ ℚ_algebra x y y xy (lin tt (reify atom) unfold follows in tt) & tail)
+            (reify atom) unfold follows in tt)
+    | inr ge ↦
+        let c = nat_mono w u (grind_qf) in
+        let yx : y ≤ x = lin (c ✕ bit_pos 1074 & head & tail) (reify atom) unfold follows in tt in
+        rw (fst_eq (len rs),ge) (lin (p & max-≤ ℚ_algebra x y x (lin tt (reify atom) unfold follows in tt) yx & head)
+            (reify atom) unfold follows in tt) ]
+
+abbrev pub amount : Raw → ℕ → ℕ → ℚ
+amount m a r = nat (cap m a r) * unit * unit
+
+pub limits : (m : Raw) (a r : ℕ) → Valid m a r →
+    (amount m a r ≤ val (f a)) × (amount m a r ≤ val (f r) *
+      (matrix_norm (coefficients (original m)) + norm (len m) (rhs (original m)))) ×
+    (norm (len m) (rhs (original m)) ≡ 𝟘 → amount m a r ≤ 𝟘)
+limits m a r ok =
+    let u = (unpack a).0 in
+    let v = (unpack r).0 in
+    let w = input_scale m in
+    let c = cap m a r in
+    let ae = eps_value a (finite a ok.0.1.0.0) (sign m a ok.0) in
+    let re = eps_value r (finite r ok.1.1.0.0) (sign m r ok.1) in
+    let be = peak_eq m (λ i. finite _ (ok.0.1.1.2 i)) in
+    let me = matrix_eq m (len m) ok.0.0 (λ i j. finite _ (ok.0.1.1.1 i j)) in
+    let sw : w ≤ₙ N.◌+◌ (matrix m) (peak m) = grind_qf in
+    let sn = rw (nat-add (matrix m) (peak m)) at (nat_mono _ _ sw) in
+    let lo : c ≤ₙ N.◌*◌ u (2 ^ 1074) = grind_qf in
+    let hi : c ≤ₙ N.◌*◌ v w = grind_qf in
+    let l = rw (nat-mul u) at (nat_mono _ _ lo) in
+    let h = rw (nat-mul v) at (nat_mono _ _ hi) in
+    (lin (l ✕ bit_pos 1074 ✕ bit_pos 1074 & multiple (nat u * unit) (inverse 1074) & ae)
+        (reify atom) unfold follows in tt,
+     rw (re,me,be) (lin (h ✕ bit_pos 1074 ✕ bit_pos 1074 &
+         sn ✕ nonneg v ✕ bit_pos 1074 ✕ bit_pos 1074) (reify atom) unfold follows in tt),
+     λ eq.
+       let z = nat_reflects (peak m) 0
+              (lin (multiple (nat (2 ^ 1074)) be & multiple (nat (2 ^ 1074)) eq &
+                    multiple (nat (peak m)) (inverse 1074)) (reify atom) unfold follows in tt) in
+       let nil : w ≡ 0 = grind_qf in
+       let d : nat c ≤ 𝟘 = lin (h & multiple (nat v) (ap nat nil)) (reify atom) unfold follows in tt in
+       lin (d ✕ bit_pos 1074 ✕ bit_pos 1074) (reify atom) unfold follows in tt)
+
+pub qualifies : (m : Raw) (a r k : ℕ) (v : Vec) → Valid m a r →
+    distance (apply (coefficients (original m)) (decode (result (len m) k v))) (rhs (original m))
+       ≤ amount m a r → Both m a r k v
+qualifies m a r k v ok h =
+    let b = limits m a r ok in
+    ((ok.0.1.0,ok.0.1.1,lin (h & b.0) (reify atom) unfold follows in tt),
+        (lin (h & b.1) (reify atom) unfold follows in tt,
+         λ eq. lin (h & b.2 eq) (reify atom) unfold follows in tt))

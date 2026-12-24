@@ -1,0 +1,133 @@
+-- A nonzero pivot modulo 65537 witnesses a nonzero exact pivot.
+-- Only one direction is used. A zero residue is inconclusive.
+from Prim.Native.Nat use ℕ, suc, zero, ◌*◌, ◌+◌, ◌%◌, ◌/◌, ◌-◌, ◌^◌
+from FV.Solver.Square use Raw, Vec, Seq, end, link, len
+from FV.Solver.Machine use Z, mag, field, unpack, product, minor
+from FV.Solver.Elim use head, rest, cross, lead, Rows, Row, reduce, cells, rows
+from native.Bool use eqb, leb
+from native.Nat use mod-add-div', pow-add, mul-one, mul-mod, add-mod, mod-mod, mod-mul-mod
+from std.Bool use Bool, false, true, cond, not, ◌&&◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from FV.Solver.Gaussian use nil_case
+from std.Logic use inl, inr
+
+abbrev pub P : ℕ
+P = 65537
+abbrev pub small : Z → Z
+small a = (a.0 % P, a.1 % P)
+abbrev pub significand : ℕ → ℕ
+significand w = w % (2 ^ 52) + cond (eqb (field w) 0) 0 (2 ^ 52)
+abbrev pub magnitude : ℕ → ℕ
+magnitude w = (significand w % P * 2 ^ ((field w - 1) % 32)) % P
+abbrev pub residue : ℕ → Z
+residue w = cond (leb (2 ^ 63) w) (0,magnitude w) (magnitude w,0)
+
+abbrev pub read_row : Seq ℕ → Vec
+read_row end = end
+read_row (link w t) = link (residue w) (read_row t)
+abbrev pub Mat : Type 0
+Mat = Seq Vec
+abbrev pub read : Raw → Mat
+read end = end
+read (link r t) = link (read_row r.0) (read t)
+
+abbrev pub mix : Z → Z → Z → Z → Z
+mix a b c d = small (minor (small a) (small b) (small c) (small d))
+abbrev pub combine : Z → Z → Vec → Vec → Vec
+combine a b end y = end
+combine a b (link x xs) y =
+    link (mix a b (head y) x) (combine a b xs (rest y))
+abbrev pub step : Vec → Mat → Mat
+step p end = end
+step p (link r t) = link (combine (head p) (head r) (rest r) (rest p)) (step p t)
+
+abbrev pub pivots : ℕ → Mat → Bool
+pivots zero m = true
+pivots (suc k) end = false
+pivots (suc k) (link p t) =
+    not (eqb (head p).0 (head p).1) && pivots k (step p t)
+
+abbrev pub passes : Raw → Type 0
+passes m = pivots (len m) (read m) ≡ true
+
+-- Projecting commutes with each exact multiply and subtract, including
+-- cancellation between the two nonnegative parts of a signed integer.
+abbrev pub vec : Vec → Vec
+vec end = end
+vec (link a t) = link (small a) (vec t)
+abbrev pub project : Rows → Mat
+project end = end
+project (link r t) = link (vec r.0) (project t)
+
+period : (k : ℕ) → 2 ^ (k * 32) % P ≡ 1
+period zero = refl
+period (suc k) =
+    let eq : suc k * 32 ≡ k * 32 + 32 = omega in
+    rw (eq, pow-add 2 (k * 32) 32, mul-mod _ _ P, period k)
+
+periodic : (k : ℕ) → 2 ^ k % P ≡ 2 ^ (k % 32) % P
+periodic k =
+    let a = k % 32 in
+    let b = k / 32 in
+    let eq = ap (λ j. 2 ^ j % P) (sym (mod-add-div' k 32)) in
+    eq ∙ rw (pow-add 2 a (b * 32), mul-mod _ _ P, period b, mul-one, mod-mod)
+
+mag_ok : (w : ℕ) → magnitude w ≡ mag w % P
+mag_ok w =
+    let a = significand w in
+    let k = field w - 1 in
+    mod-mul-mod a (2 ^ (k % 32)) P ∙
+       mul-mod a _ P ∙ rw (← periodic k) (sym (mul-mod a _ P))
+
+residue_ok : (w : ℕ) → residue w ≡ small (unpack w)
+residue_ok w = elim (nil_case (leb (2 ^ 63) w)) [
+    inl h ↦ rw (h, mag_ok w)
+  | inr h ↦ rw (h, mag_ok w) ]
+
+row_ok : (a : Seq ℕ) → read_row a ≡ vec (cells a)
+row_ok end = refl
+row_ok (link w a) = rw (residue_ok w,row_ok a)
+pub read_ok : (m : Raw) → read m ≡ project (rows m)
+read_ok end = refl
+read_ok (link r t) = rw (row_ok r.0, read_ok t)
+
+prod_ok : (a b c d : ℕ) →
+   (a * b + c * d) % P ≡ (a % P * (b % P) + c % P * (d % P)) % P
+prod_ok a b c d =
+    add-mod _ _ P ∙ rw (mul-mod a b P,mul-mod c d P) (sym (add-mod _ _ P))
+
+product_ok : (a b : Z) → small (product a b) ≡ small (product (small a) (small b))
+product_ok a b = rw (prod_ok a.0 b.0 a.1 b.1, prod_ok a.0 b.1 a.1 b.0)
+
+mix_ok : (a b c d : Z) → mix (small a) (small b) (small c) (small d) ≡ small (minor a b c d)
+mix_ok a b c d =
+    let x = product a d in
+    let y = product b c in
+    let x' = product (small a) (small d) in
+    let y' = product (small b) (small c) in
+    let l = product_ok a d in
+    let r = product_ok b c in
+    let s : (v : Z) → small (small v) ≡ small v = λ v. rw (mod-mod,mod-mod) in
+    ap (λ v. small (minor v (small (small b)) (small (small c)) (small (small d)))) (s a) ∙
+    ap (λ v. small (minor (small a) v (small (small c)) (small (small d)))) (s b) ∙
+    ap (λ v. small (minor (small a) (small b) v (small (small d)))) (s c) ∙
+    ap (λ v. small (minor (small a) (small b) (small c) v)) (s d) ∙
+    rw (add-mod x.0 y.1 P, add-mod x.1 y.0 P, add-mod x'.0 y'.1 P, add-mod x'.1 y'.0 P,
+        ap (λ v. v.0) l, ap (λ v. v.1) l, ap (λ v. v.0) r, ap (λ v. v.1) r)
+
+pub head_ok : (v : Vec) → head (vec v) ≡ small (head v)
+head_ok end = refl
+head_ok (link a t) = refl
+rest_ok : (v : Vec) → rest (vec v) ≡ vec (rest v)
+rest_ok end = refl
+rest_ok (link a t) = refl
+combine_ok : (a b : Z) (x y : Vec) →
+    combine (small a) (small b) (vec x) (vec y) ≡ vec (cross a b x y)
+combine_ok a b end y = refl
+combine_ok a b (link w t) y =
+    rw (head_ok y, rest_ok y, mix_ok a b (head y) w, combine_ok a b t (rest y))
+pub step_ok : (p : Row) (m : Rows) → step (vec p.0) (project m) ≡ project (reduce p m)
+step_ok p end = refl
+step_ok p (link r t) =
+    rw (head_ok p.0,head_ok r.0,rest_ok r.0,rest_ok p.0,
+        combine_ok (lead p) (lead r) (rest r.0) (rest p.0),step_ok p t)

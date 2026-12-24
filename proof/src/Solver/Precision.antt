@@ -1,0 +1,166 @@
+-- Revision 0.3. Completeness for the current interface, and a separate
+-- inquiry about widening the output to a vector of signed dyadic numbers.
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌
+use FV.Solver.Absolute as A
+from FV.Solver.AbsoluteChecks use thirds, limit, admissible, data_ok
+from FV.Solver.Tolerance use indices
+from native.Bool use eqb
+from std.Bool use cond
+use native.Rat as Q
+from FV.Solver.Model use
+    System, Exact, Unique, Valid, Vector, apply, coefficients, distance, matrix_norm, norm, rhs, sum
+from RattleFloats.Proofs.RoundRat use bit_pos
+from RattleFloats.Rounds use bit
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌, ◌✕◌
+from RattleFloats.Value use val
+from RattleIeee.Float use Float
+from RattleIeee.Round use size
+from RattleSep.Proofs.Ieee.Digits use size-lt
+from native.Bits use two-pow-pos
+from native.Fin use Fin, succ, zero as first
+from native.Int use ℤ, of_nat
+from native.Rat use <-floor-add-one, floor, floor-≤, of_int, of_int-add, of_int-of_nat
+from reals.Rational.Rat use abs, nat, whole_part, inv, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from reals.Rational.RatFacts use mul-inv_of_pos
+from reals.Rational.RatLaws use //-mul, <-whole_part, nat_mono, ℚ_algebra, ≤_trans
+from reals.Solver.Order use abs-add, abs-≤, max-≤, mul_sizes, neg-≤-abs, ≤-abs, ≤-max_left, ≤-max_right
+from std.Path use ◌≡◌
+
+-- The new target preserves all draft 0.2 obligations.
+pub record Target {n : ℕ} (p : A.Program n) : Type 0 where
+  pub previous : A.Draft p
+  pub complete : A.SolveWhenPossible p
+
+-- Optional output model. Each component is an integer times 2^(-places).
+pub record Dyadic (n : ℕ) : Type 0 where
+  pub places : ℕ
+  pub digits : Fin n → ℤ
+
+abbrev pub decode : {n : ℕ} → Dyadic n → Vector n
+decode x i = of_int (x.digits i) * bit x.places
+
+abbrev pub Meets : {n : ℕ} → Float → System n → Dyadic n → Type 0
+Meets eps s x = A.Allowed eps × Valid s × (distance (apply (coefficients s) (decode x)) (rhs s) ≤ val eps)
+
+inverse : (k : ℕ) → bit k * nat (2 ^ k) ≡ 𝟙
+inverse k = //-mul 1 _ (two-pow-pos k)
+
+-- Round downward on a binary grid. This is an existence construction,
+-- with no claim about the running time or storage of a program.
+abbrev down : ℕ → ℚ → ℤ
+down k x = floor (x * nat (2 ^ k))
+
+floor_gap : (x : ℚ) → x < of_int (floor x) + 𝟙
+floor_gap x = rw (of_int-add, of_int-of_nat 1) at (<-floor-add-one x)
+
+near : (k : ℕ) (x : ℚ) → abs (of_int (down k x) * bit k - x) ≤ bit k
+near k x =
+    let pos = bit_pos k in
+    let cancel = multiple x (inverse k) in
+    abs-≤ ℚ_algebra _ _
+      (lin (floor-≤ (x * nat (2 ^ k)) ✕ pos & cancel & pos) (reify atom) unfold follows in tt)
+      (lin (floor_gap (x * nat (2 ^ k)) ✕ pos & cancel) (reify atom) unfold follows in tt)
+
+-- Executable precision rule. The next power of two strictly exceeds m/e.
+abbrev pub places_for : ℚ → ℚ → ℕ
+places_for m e = size (whole_part (m * inv e))
+
+sufficient : (m e : ℚ) → 𝟘 < e → m * bit (places_for m e) ≤ e
+sufficient m e pos =
+    let n = whole_part (m * inv e) in
+    let k = size n in
+    let larger = nat_mono (suc n) (2 ^ k) (omega (size-lt n)) in
+    let far : m ≤ nat (2 ^ k) * e =
+          lin (<-whole_part (m * inv e) ✕ pos & multiple m (mul-inv_of_pos e pos) & larger ✕ pos)
+              (reify atom) unfold follows in tt in
+    lin (far ✕ bit_pos k & multiple e (inverse k)) (reify atom) unfold follows in tt
+
+term : (a x y u : ℚ) → abs (y - x) ≤ u → abs (a * (y - x)) ≤ abs a * u
+term a x y u h =
+    let (lo, hi) = mul_sizes ℚ_algebra a (y - x) (abs a) u
+          (≤-abs ℚ_algebra a) (neg-≤-abs ℚ_algebra a)
+          (≤_trans _ _ _ (≤-abs ℚ_algebra _) h) (≤_trans _ _ _ (neg-≤-abs ℚ_algebra _) h) in
+    abs-≤ ℚ_algebra _ _ lo hi
+
+join : (a x y r s u b : ℚ) → abs (y - x) ≤ u → abs (r - s) ≤ b * u →
+    abs ((a * y + r) - (a * x + s)) ≤ (abs a + b) * u
+join a x y r s u b h t =
+    let eq : (a * y + r) - (a * x + s) ≡ a * (y - x) + (r - s) =
+          lin tt (reify atom) unfold follows in tt in
+    rw eq (lin (abs-add ℚ_algebra (a * (y - x)) (r - s) & term a x y u h & t)
+        (reify atom) unfold follows in tt)
+
+pub row : (n : ℕ) (a x y : Vector n) (u : ℚ) → ((i : Fin n) → abs (y i - x i) ≤ u) →
+    abs (sum n (λ i. a i * y i) - sum n (λ i. a i * x i)) ≤ sum n (λ i. abs (a i)) * u
+row zero a x y u h = abs-≤ ℚ_algebra _ _ (lin tt (reify atom) unfold follows in tt)
+                                          (lin tt (reify atom) unfold follows in tt)
+row (suc n) a x y u h =
+    join (a (first n)) (x (first n)) (y (first n)) _ _ u _ (h (first n))
+      (row n (λ i. a (succ i)) (λ i. x (succ i)) (λ i. y (succ i)) u (λ i. h (succ i)))
+
+combine : (n : ℕ) (v m : Vector n) (u : ℚ) → 𝟘 < u →
+    ((i : Fin n) → abs (v i) ≤ m i * u) → norm n v ≤ norm n m * u
+combine zero v m u pos h = lin tt (reify atom) unfold follows in tt
+combine (suc n) v m u pos h =
+    let f = first n in
+    let rest = norm n (λ i. m (succ i)) in
+    let one = ≤-max_left ℚ_algebra (abs (m f)) rest in
+    let others = ≤-max_right ℚ_algebra (abs (m f)) rest in
+    let tail = combine n (λ i. v (succ i)) (λ i. m (succ i)) u pos (λ i. h (succ i)) in
+    max-≤ ℚ_algebra _ _ _
+      (lin (h f & ≤-abs ℚ_algebra (m f) ✕ pos & one ✕ pos) (reify atom) unfold follows in tt)
+      (lin (tail & others ✕ pos) (reify atom) unfold follows in tt)
+
+abbrev pub rounded : {n : ℕ} → Float → System n → Vector n → Dyadic n
+rounded eps s x =
+    let k = places_for (matrix_norm (coefficients s)) (val eps) in
+    record { places = k; digits = λ i. down k (x i) }
+
+pub rounded_meets : {n : ℕ} (eps : Float) (s : System n) (x : Vector n) → A.Allowed eps →
+    𝟘 < val eps → Valid s → Exact s x → Meets eps s (rounded eps s x)
+rounded_meets {n} eps s x allowed pos valid exact =
+    let a = coefficients s in
+    let k = places_for (matrix_norm a) (val eps) in
+    let enough = sufficient (matrix_norm a) (val eps) pos in
+    let y = rounded eps s x in
+    let masses : Vector n = λ i. sum n (λ j. abs (a i j)) in
+    let residual : Vector n = λ i. apply a (decode y) i - rhs s i in
+    let each : (i : Fin n) → abs (residual i) ≤ masses i * bit k =
+          λ i. rw (← exact i) (row n (a i) x (decode y) (bit k) (λ j. near k (x j))) in
+    (allowed, valid, ≤_trans _ _ _ (combine n residual masses (bit k) (bit_pos k) each) enough)
+
+pub positive_attainable : {n : ℕ} (eps : Float) (s : System n) → A.Allowed eps →
+    𝟘 < val eps → Valid s → Unique s → (y : Dyadic n) × Meets eps s y
+positive_attainable eps s allowed pos valid (x, exact, _) =
+    (rounded eps s x, rounded_meets eps s x allowed pos valid exact)
+
+-- 3 * 24019198012642645 = 2^56 - 1, so equality at the limit is needed.
+abbrev pub wider : Dyadic 2
+wider = record { places = 56; digits = λ i. of_nat (cond (eqb i.val 0) 24019198012642645 0) }
+
+pub wider_works : Meets limit thirds wider
+unfolding val Q.computes
+wider_works = (admissible, data_ok, rw (indices.0, indices.1) tt)
+
+mutual_bound : (x y : ℚ) → x ≤ y → y ≤ x → x ≡ y
+mutual_bound x y upper lower = lin (upper & lower) (reify atom) unfold follows in tt
+
+pub wider_residual : distance (apply (coefficients thirds) (decode wider)) (rhs thirds) ≡ val limit
+unfolding val Q.computes
+wider_residual =
+    let lower : val limit ≤ distance (apply (coefficients thirds) (decode wider)) (rhs thirds) =
+          rw (indices.0, indices.1) tt in
+    mutual_bound _ _ wider_works.2 lower
+
+-- Parameterize over the future interface's guarantee of success on every run.
+-- Even if completeness is phrased conditionally, positive tolerances discharge
+-- the feasibility premise once the output format supports the grids above.
+mod _ {n : ℕ} where
+  abbrev pub CompleteOnGrid : (Float → System n → Type 0) → Type 0
+  CompleteOnGrid success = (eps : Float) (s : System n) → Unique s →
+      ((y : Dyadic n) × Meets eps s y) → success eps s
+
+  pub positive_required : (success : Float → System n → Type 0) → CompleteOnGrid success →
+      (eps : Float) (s : System n) → A.Allowed eps → 𝟘 < val eps → Valid s → Unique s → success eps s
+  positive_required success complete eps s allowed pos valid unique =
+      complete eps s unique (positive_attainable eps s allowed pos valid unique)

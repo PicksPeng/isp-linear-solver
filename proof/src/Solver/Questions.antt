@@ -1,0 +1,66 @@
+-- The first review uses dimension two. Everything below is an open goal
+-- or a test input. No solver, proof or axiom is introduced here.
+from FV.Solver.Model use Answer, System, inconclusive, singular, solved
+from FV.Solver.Review use
+    CanObserve, CanViolate, Compatible, Entails, Forward, LeadingZeroCoverage, Realizable,
+    RetentionPremises, Rowwise, ZeroCoverage, ZeroOnSuccess, add, draft_v1, withdraw,
+    SmallCoverage
+from RattleIeee.Float use Float, fin
+from RattleIntegers.Integer use negsuc, pos
+from native.Bool use eqb
+from std.Bool use cond, false
+
+abbrev pub pair : Float → Float → Answer 2
+pair x y i = cond (eqb i.val 0) x y
+
+abbrev pub two_rows : Answer 2 → Answer 2 → Answer 2 → System 2
+two_rows u v b = record { a = λ i. cond (eqb i.val 0) u v; b = b }
+
+abbrev pub z : Float
+z = fin false 0 (pos 0)
+
+abbrev pub one : Float
+one = fin false 1 (pos 0)
+
+-- Can anything satisfy all proposed clauses at once?
+abbrev pub DraftFeasible : Type 1
+DraftFeasible = Realizable 2 draft_v1
+
+-- 0*x + y = 2, x + y = 5. A zero first coefficient need not mean singularity.
+abbrev pub exchange : System 2
+exchange = two_rows (pair z one) (pair one one) (pair (fin false 1 (pos 1)) (fin false 5 (pos 0)))
+
+abbrev pub MayDeclineExchange : Type 1
+MayDeclineExchange = CanObserve 2 draft_v1 exchange inconclusive
+
+abbrev pub MayCallExchangeSingular : Type 1
+MayCallExchangeSingular = CanObserve 2 draft_v1 exchange singular
+
+-- Retention scenario. Both histories are hypothetical.
+abbrev pub MayRetainLeadingZero : Type 1
+MayRetainLeadingZero = RetentionPremises 2 draft_v1 LeadingZeroCoverage
+
+abbrev pub DeriveOnlyThenRelax : Type 1
+DeriveOnlyThenRelax = CanViolate 2 (withdraw draft_v1 SmallCoverage) LeadingZeroCoverage
+
+abbrev pub RetainThenRelax : Type 1
+RetainThenRelax = Entails 2 (withdraw (add draft_v1 LeadingZeroCoverage) SmallCoverage) LeadingZeroCoverage
+
+-- x = 0, 2^(-60)*y = 0. Can the *contract* allow the answer (0,1)?
+abbrev pub unbalanced : System 2
+unbalanced = two_rows (pair one z) (pair z (fin false 1 (negsuc 59))) (pair z z)
+
+abbrev pub MayReturnSpuriousOne : Type 1
+MayReturnSpuriousOne = CanObserve 2 draft_v1 unbalanced (solved (pair z one))
+
+abbrev pub MustAnswerZeroRHS : Type 1
+MustAnswerZeroRHS = Entails 2 draft_v1 ZeroCoverage
+
+abbrev pub MustBeZeroIfAnswered : Type 1
+MustBeZeroIfAnswered = Entails 2 draft_v1 ZeroOnSuccess
+
+abbrev pub MayLoseForwardAccuracy : Type 1
+MayLoseForwardAccuracy = CanViolate 2 draft_v1 Forward
+
+abbrev pub CanAddRowwise : Type 1
+CanAddRowwise = Compatible 2 draft_v1 Rowwise

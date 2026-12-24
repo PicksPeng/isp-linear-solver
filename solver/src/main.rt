@@ -1,0 +1,221 @@
+//! Terminal adapter for the standalone, universally verified numerical kernel.
+//! Use --square n for row-major n by n input, and --bits for raw binary64 words.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+use exact::{Nat, Outcome, Signed, Words, Input, Digits, Solution};
+
+fn digits(x: &Nat) {
+    match x {
+        Nat::Zero => {}
+        Nat::More { lo, hi } => {
+            digits(hi);
+            print!("{:08x}", lo);
+        }
+    }
+}
+
+fn hex(x: &Nat) {
+    print!("0");
+    digits(x);
+}
+
+fn parts(x: &Signed) {
+    print!(" ");
+    hex(&x.0);
+    print!(" ");
+    hex(&x.1);
+}
+
+// Hex fields k, x+, x-, y+, y-. The vector is (x+ - x-, y+ - y-) * 2^-k.
+fn emit(k: &Nat, x: &Signed, y: &Signed) {
+    print!("solved ");
+    hex(k);
+    parts(x);
+    parts(y);
+    println!();
+}
+
+fn number(n: &Nat) {
+    match n {
+        Nat::Zero => print!("0"),
+        Nat::More { lo, hi } => match &**hi {
+            Nat::Zero => print!("{}", lo),
+            Nat::More { lo: upper, hi: rest } => match &**rest {
+                Nat::Zero => print!("{}", (*upper as u64) * 4294967296 + *lo as u64),
+                Nat::More { .. } => { print!("0x"); digits(n); }
+            }
+        }
+    }
+}
+
+fn signed(x: &Signed) {
+    match (&x.0, &x.1) {
+        (_, Nat::Zero) => number(&x.0),
+        (Nat::Zero, _) => { print!("-"); number(&x.1); }
+        _ => { number(&x.0); print!(" - "); number(&x.1); }
+    }
+}
+
+// Matrix entries are row-major, followed by the RHS vector and epsilon.
+fn square(n: usize, words: Vec<u64>, raw: bool, relative: Option<u64>) {
+    let size = words.len();
+    if size == 0 || n >= size || (size - 1) / (n + 1) != n || (size - 1) % (n + 1) != 0 {
+        println!("malformed");
+        return;
+    }
+    let mut matrix = Input::Empty;
+    let mut i = n;
+    while i > 0 {
+        i -= 1;
+        let mut row = Words::Empty;
+        let mut j = n;
+        while j > 0 {
+            j -= 1;
+            row = Words::More(words[i*n + j], Box::new(row));
+        }
+        matrix = Input::More(row, words[n*n + i], Box::new(matrix));
+    }
+    let answer = match relative {
+        Some(r) => exact::solve_square_relative(&matrix, words[size-1], r),
+        None => exact::solve_square(&matrix, words[size-1]),
+    };
+    match answer {
+        Solution::Invalid => println!("invalid"),
+        Solution::Singular => println!("singular"),
+        Solution::Inconclusive => println!("inconclusive"),
+        Solution::Solved(k, v) => {
+            if raw {
+                print!("solved ");
+                hex(&k);
+            } else {
+                print!("Solved   (");
+            }
+            let mut tail = &v;
+            let mut first = true;
+            while let Digits::More(x, t) = tail {
+                if raw {
+                    parts(x);
+                } else {
+                    if !first { print!(", "); }
+                    signed(x);
+                }
+                first = false;
+                tail = &**t;
+            }
+            if !raw {
+                print!(") * 2^(-");
+                number(&k);
+                print!(")");
+            }
+            println!();
+        }
+    }
+}
+
+// Stream matrix entries in the same order as the positional arguments.
+fn read_square(n: usize, raw: bool) -> Option<Vec<u64>> {
+    let count = n.checked_mul(n.checked_add(1)?)?.checked_add(1)?;
+    let mut words = Vec::new();
+    let input = std::io::stdin();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if input.read_line(&mut line).ok()? == 0 { break; }
+        for arg in line.split_ascii_whitespace() {
+            if words.len() >= count { return None; }
+            let w = if raw { arg.parse::<u64>().ok()? } else { arg.parse::<f64>().ok()?.to_bits() };
+            words.push(w);
+        }
+    }
+    if words.len() == count { Some(words) } else { None }
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let mut raw = false;
+    let mut general = false;
+    let mut stream = false;
+    let mut relative = None;
+    let mut n = 0usize;
+    let mut words = Vec::new();
+    while let Some(arg) = args.next() {
+        if words.is_empty() && !general && arg == "--square" {
+            match args.next() {
+                Some(size) => match size.parse::<usize>() {
+                    Ok(dim) => { n = dim; general = true; }
+                    Err(_) => { println!("malformed"); return; }
+                },
+                None => { println!("malformed"); return; }
+            }
+        } else if words.is_empty() && !raw && arg == "--bits" {
+            raw = true;
+        } else if general && !stream && words.is_empty() && arg == "--stdin" {
+            stream = true;
+        } else if arg == "--rtol" {
+            if relative.is_some() { println!("malformed"); return; }
+            relative = args.next();
+            if relative.is_none() { println!("malformed"); return; }
+        } else if stream {
+            println!("malformed");
+            return;
+        } else if raw {
+            match arg.parse::<u64>() {
+                Ok(w) => words.push(w),
+                Err(_) => { println!("malformed"); return; }
+            }
+        } else {
+            match arg.parse::<f64>() {
+                Ok(x) => words.push(x.to_bits()),
+                Err(_) => { println!("malformed"); return; }
+            }
+        }
+    }
+    let rtol = match relative {
+        None => None,
+        Some(text) => {
+            let value = if raw {
+                text.parse::<u64>().ok()
+            } else {
+                text.parse::<f64>().ok().map(|x| x.to_bits())
+            };
+            if value.is_none() { println!("malformed"); return; }
+            value
+        }
+    };
+    if stream {
+        match read_square(n,raw) {
+            Some(input) => square(n,input,raw,rtol),
+            None => println!("malformed"),
+        }
+        return;
+    }
+    if general || rtol.is_some() {
+        square(if general { n } else { 2 }, words, raw, rtol);
+        return;
+    }
+    if words.len() != 7 {
+        println!("usage: solve --square n [--bits] matrix... rhs... atol [--rtol rtol]");
+        println!("usage: solve --square n [--bits] --stdin [--rtol rtol]");
+        println!("usage: solve [--bits] a b c d u v atol [--rtol rtol]");
+        return;
+    }
+    match exact::solve(words[0], words[1], words[2], words[3], words[4], words[5], words[6]) {
+        Outcome::Invalid => println!("invalid"),
+        Outcome::Singular => println!("singular"),
+        Outcome::Inconclusive => println!("inconclusive"),
+        Outcome::Solved(k, x, y) => {
+            if raw {
+                emit(&k, &x, &y);
+            } else {
+                print!("Solved   (");
+                signed(&x);
+                print!(", ");
+                signed(&y);
+                print!(") * 2^(-");
+                number(&k);
+                println!(")");
+            }
+        }
+    }
+}

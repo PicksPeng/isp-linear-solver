@@ -1,0 +1,93 @@
+-- Strict row diagonal dominance certifies a trivial null space.
+from Prim.Native.Nat use ℕ, zero, suc, ◌<◌ as ◌<ₙ◌
+from FV.Solver.Gaussian use f0, cases, drop, fst_eq, push
+from FV.Solver.Model use sum, Vector, Matrix, Singular, System, coefficients
+from FV.Solver.Clauses use Identity
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌, ◌✕◌
+from native.Fin use Fin, is_lt, succ
+from native.Rat use ≤_dec
+from reals.Rational.Rat use ℚ, abs, neg, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from reals.Rational.RatLaws use ℚ_algebra, ≤_trans
+from reals.Solver.Order use abs-≤, ≤-abs, neg-≤-abs, abs_nonneg, abs-add, abs-mul, abs-neg
+from std.Logic use inl, inr
+from std.Path use refl, ◌≡◌
+
+abbrev pub Dominant : {n : ℕ} → Matrix n → Type 0
+Dominant {n} a = (i : Fin n) → sum n (λ j. abs (a i j)) < abs (a i i) + abs (a i i)
+
+largest : (n : ℕ) (x : Vector (suc n)) →
+    (i : Fin (suc n)) × ((j : Fin (suc n)) → abs (x j) ≤ abs (x i))
+largest zero x =
+    (f0 0, cases (λ j. abs (x j) ≤ abs (x (f0 0))) (lin tt (reify atom) unfold follows in tt)
+          (λ i. absurd (omega (is_lt i))))
+largest (suc n) x =
+    let (i, best) = largest n (drop x) in
+    let a = f0 (suc n) in
+    let b = succ i in
+    elim (≤_dec (abs (x a)) (abs (x b))) [
+       inl h ↦ (b, cases (λ j. abs (x j) ≤ abs (x b)) h best)
+     | inr h ↦ (a, cases (λ j. abs (x j) ≤ abs (x a))
+          (lin tt (reify atom) unfold follows in tt)
+          (λ j. ≤_trans _ _ _ (best j) (lin h (reify atom) unfold follows in tt))) ]
+
+abbrev total : (n : ℕ) → Vector n → Vector n → ℚ
+total n a x = sum n (λ j. a j * x j)
+abbrev size : (n : ℕ) → Vector n → ℚ
+size n a = sum n (λ j. abs (a j))
+
+term : (a x m : ℚ) → abs x ≤ m → abs (a * x) ≤ abs a * m
+term a x m h = rw (abs-mul ℚ_algebra a x)
+    (lin (h ✕ abs_nonneg ℚ_algebra a) (reify atom) unfold follows in tt)
+
+whole : (n : ℕ) (a x : Vector n) (m : ℚ) → ((i : Fin n) → abs (x i) ≤ m) →
+    abs (total n a x) ≤ size n a * m
+whole zero a x m h = abs-≤ ℚ_algebra _ _ (lin tt (reify atom) unfold follows in tt)
+    (lin tt (reify atom) unfold follows in tt)
+whole (suc n) a x m h =
+    let t = a (f0 n) * x (f0 n) in
+    rw (fst_eq n) (lin (abs-add ℚ_algebra t (total n (drop a) (drop x)) &
+        term (a (f0 n)) _ m (h (f0 n)) & whole n (drop a) (drop x) m (λ i. h (succ i)))
+        (reify atom) unfold follows in tt)
+
+others : (n : ℕ) (a x : Vector n) (m : ℚ) → ((i : Fin n) → abs (x i) ≤ m) →
+    (i : Fin n) → abs (total n a x - a i * x i) ≤ (size n a - abs (a i)) * m
+others zero a x m h = λ i. absurd (omega (is_lt i))
+others (suc n) a x m h =
+    let j = f0 n in
+    let v = total n (drop a) (drop x) in
+    let t = a j * x j in
+    let first : t + v - t ≡ v = lin tt (reify atom) unfold follows in tt in
+    let tail = others n (drop a) (drop x) m (λ i. h (succ i)) in
+    cases (λ i. abs (total (suc n) a x - a i * x i) ≤ (size (suc n) a - abs (a i)) * m)
+        (rw (fst_eq n, first) (lin (whole n (drop a) (drop x) m (λ i. h (succ i)))
+                 (reify atom) unfold follows in tt))
+        (λ i. let u = a (succ i) * x (succ i) in
+              let eq : t + v - u ≡ t + (v - u) = lin tt (reify atom) unfold follows in tt in
+              rw (fst_eq n, eq) (lin (abs-add ℚ_algebra t (v - u) & term (a j) (x j) m (h j) & tail i)
+                    (reify atom) unfold follows in tt))
+
+pub regular : (n : ℕ) (s : System n) → Dominant (coefficients s) → ¬ (Singular s)
+regular zero s dom (x, nul, (i, nz)) = absurd (omega (is_lt i))
+regular (suc n) s dom (x, nul, (j, nz)) =
+    let (i,best) = largest n x in
+    let m = abs (x i) in
+    let pos : 𝟘 < m = λ bad. nz (lin (best j & bad & ≤-abs ℚ_algebra (x j) &
+                     neg-≤-abs ℚ_algebra (x j)) (reify atom) unfold follows in tt) in
+    let a = coefficients s i in
+    let eq : total (suc n) a x - a i * x i ≡ neg (a i * x i) =
+           lin (nul i) (reify atom) unfold follows in tt in
+    let h = rw (eq,abs-neg ℚ_algebra,abs-mul ℚ_algebra) at (others (suc n) a x m best i) in
+    absurd (lin (h & dom i ✕ pos) (reify atom) unfold follows in tt)
+
+empty : (n : ℕ) (a : Vector n) → total n a (λ _. 𝟘) ≡ 𝟘
+empty zero a = refl
+empty (suc n) a = lin (empty n (drop a)) (reify atom) unfold follows in tt
+
+pub identity : (n : ℕ) (s : System n) → 0 <ₙ n → Identity s →
+    (i : Fin n) × (i.val ≡ 0) × (coefficients s i i ≡ 𝟙)
+identity zero s h id = absurd omega
+identity (suc n) s h id =
+    let j = f0 n in
+    let e = push 𝟙 (λ (_ : Fin n). 𝟘) in
+    let r = rw (fst_eq n) at (id e j) in
+    (j, refl, lin (r & empty n (drop (coefficients s j))) (reify atom) unfold follows in tt)

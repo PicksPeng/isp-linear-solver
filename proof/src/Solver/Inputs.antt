@@ -1,0 +1,106 @@
+-- Decidable checks on every stored field. Preserve binary64 values exactly
+-- when the right-hand side already solves the system (including A = I).
+from Prim.Native.Nat use ◌^◌
+from FV.Solver.Model use Answer, System, Valid, Finite, Exact, rhs, apply, coefficients, matrix_norm, Vector
+from FV.Solver.Precision use Dyadic, decode, rounded, places_for
+from FV.Solver.Positive use Request
+from FV.Solver.Tolerance use i, j, both, indices
+from RattleFloats.Ieee use Float, binary64, finite, fits
+from RattleFloats.Proofs.ErrorFree use Good, Held-val
+from RattleFloats.Proofs.Rounding use nat-mul-//
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use val, grid_of, fl
+from native.Fin use Fin
+use native.Int as Z
+from native.Nat use mul-one
+from native.Rat use floor, of_int-sub, of_int-of_nat, ℚ_discrete, ≤_dec
+from reals.Rational.Rat use nat, ℚ, 𝟘, neg, ◌≤◌, ◌*◌, ◌+◌, max, abs
+from std.Bool use Bool, true, false
+from std.Path use ◌≡◌, sym, ◌∙◌
+from std.Logic use inl, inr
+
+abbrev test : (b : Bool) → Dec (T b)
+test true = yes tt
+test false = no λ h. h
+
+abbrev and_dec : {A B : Type 0} → Dec A → Dec B → Dec (A × B)
+and_dec (no bad) _ = no λ h. bad h.0
+and_dec (yes _) (no bad) = no λ h. bad h.1
+and_dec (yes a) (yes b) = yes (a, b)
+
+abbrev two : (P : Fin 2 → Type 0) → Dec (P i) → Dec (P j) → Dec ((k : Fin 2) → P k)
+two P (no bad) _ = no λ h. bad (h i)
+two P (yes _) (no bad) = no λ h. bad (h j)
+two P (yes a) (yes b) = yes (both P a b)
+
+abbrev good : (x : Float) → Dec (Good x)
+good x = and_dec (test (finite x)) (test (fits binary64 x))
+
+abbrev vector : (x : Answer 2) → Dec (Finite x)
+vector x = two (λ k. Good (x k)) (good (x i)) (good (x j))
+
+abbrev valid : (s : System 2) → Dec (Valid s)
+valid s =
+    elim (two (λ k. Finite (s.a k)) (vector (s.a i)) (vector (s.a j))) [
+      no bad ↦ no λ h. bad h.1
+    | yes a ↦ elim (vector s.b) [
+        no bad ↦ no λ h. bad h.2
+      | yes b ↦ yes (omega, a, b) ] ]
+
+abbrev nonnegative : (q : ℚ) → Dec (𝟘 ≤ q)
+nonnegative q = elim (≤_dec 𝟘 q) [ inl h ↦ yes h | inr h ↦ no h ]
+
+abbrev pub check : (eps : Float) (s : System 2) → Dec (Request eps s)
+check eps s = and_dec (and_dec (good eps) (nonnegative (val eps))) (valid s)
+
+-- Expand the two finite folds for kernel computation on closed bit patterns.
+abbrev dot : System 2 → Fin 2 → ℚ
+dot s k = let a = coefficients s k in a i * rhs s i + (a j * rhs s j + 𝟘)
+
+pub dot_eq : (s : System 2) (k : Fin 2) → apply (coefficients s) (rhs s) k ≡ dot s k
+dot_eq s k = rw (indices.0, indices.1)
+
+abbrev same_row : (s : System 2) (k : Fin 2) → Dec (apply (coefficients s) (rhs s) k ≡ rhs s k)
+same_row s k = elim (ℚ_discrete (dot s k) (rhs s k)) [
+    yes h ↦ yes (dot_eq s k ∙ h)
+  | no ne ↦ no λ h. ne (sym (dot_eq s k) ∙ h) ]
+
+abbrev pub already : (s : System 2) → Dec (Exact s (rhs s))
+already s = two _ (same_row s i) (same_row s j)
+
+abbrev magnitude : System 2 → ℚ
+magnitude s =
+    let a = coefficients s in
+    let mass = λ (k : Fin 2). abs (abs (a k i) + (abs (a k j) + 𝟘)) in
+    max (mass i) (max (mass j) 𝟘)
+
+abbrev pub approximation : Float → System 2 → Vector 2 → Dyadic 2
+approximation eps s x =
+    let k = places_for (magnitude s) (val eps) in
+    record { places = k; digits = λ l. floor (x l * nat (2 ^ k)) }
+
+pub same_rounding : (eps : Float) (s : System 2) (x : Vector 2) →
+    rounded eps s x ≡ approximation eps s x
+same_rounding eps s x =
+    let e : matrix_norm (coefficients s) ≡ magnitude s = rw (indices.0, indices.1) in
+    λ t. let k = places_for (e t) (val eps) in
+         record { places = k; digits = λ l. floor (x l * nat (2 ^ k)) }
+
+abbrev encode : ℚ → Z.ℤ
+encode q = Z.◌-◌ (Z.of_nat (grid_of binary64 q)) (Z.of_nat (grid_of binary64 (neg q)))
+
+abbrev pub copy : System 2 → Dyadic 2
+copy s = record { places = 1074; digits = λ k. encode (rhs s k) }
+
+pub faithful : (s : System 2) → Valid s → (k : Fin 2) → decode (copy s) k ≡ rhs s k
+unfolding fl
+faithful s valid k =
+    let q = rhs s k in
+    let g = grid_of binary64 q in
+    let h = grid_of binary64 (neg q) in
+    let eq = Held-val (s.b k) (valid.2 k) in
+    rw (of_int-sub, of_int-of_nat, of_int-of_nat)
+      (lin (eq & rw (mul-one g) at (nat-mul-// g 1 (Prim.Native.Nat.◌^◌ 2 1074))
+               & rw (mul-one h) at (nat-mul-// h 1 (Prim.Native.Nat.◌^◌ 2 1074)))
+           (reify atom) unfold follows in tt)

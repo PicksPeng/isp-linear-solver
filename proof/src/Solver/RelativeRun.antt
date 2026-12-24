@@ -1,0 +1,86 @@
+-- Convert absolute and relative limits to integer units of 2^-2148.
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌*◌, ◌^◌, ◌<◌, ◌≤◌
+from FV.Solver.Machine use Z, mag, field, unpack, zero as iszero
+from FV.Solver.Square use Seq, Raw, Vec, len, link, end, Output, bad, deficient, unknown, vector
+from FV.Solver.Elim use rows, Rows, prepare, gauss, budget, same, rhsvec, round, allow
+from FV.Solver.Fast use accepted, mant
+from native.Bool use ltb
+from std.Bool use Bool, true, false, cond, ◌&&◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub peak : Raw → ℕ
+peak end = 0
+peak (link row rs) =
+    let u = mag row.1 in
+    let v = peak rs in
+    cond (ltb u v) v u
+
+abbrev pub row_total : Seq ℕ → ℕ
+row_total end = 0
+row_total (link a xs) = mag a + row_total xs
+
+abbrev pub matrix : Raw → ℕ
+matrix end = 0
+matrix (link row rs) =
+    let u = row_total row.0 in
+    let v = matrix rs in
+    cond (ltb u v) v u
+
+-- The explicit override preserves exact homogeneous solutions.
+abbrev pub input_scale : Raw → ℕ
+input_scale m = cond (ltb 0 (peak m)) (matrix m + peak m) 0
+
+abbrev pub cap : Raw → ℕ → ℕ → ℕ
+cap m a r =
+    let u = (unpack a).0 * 2 ^ 1074 in
+    let v = (unpack r).0 * input_scale m in
+    cond (ltb u v) u v
+
+abbrev pub finish : Rows → ℕ → Z × Vec → Output → Type 0
+finish m e t bad = ⊥
+finish m e t deficient = iszero t.0
+finish m e t unknown = (¬ (iszero t.0)) × (same t.0 t.1 (rhsvec m) ≡ false) × (e ≡ 0)
+finish m e t (vector k v) =
+    (¬ (iszero t.0)) ×
+    ((same t.0 t.1 (rhsvec m) ≡ true) → (k ≡ 1074) × (v ≡ rhsvec m)) ×
+    ((same t.0 t.1 (rhsvec m) ≡ false) →
+        (budget m * 2 ^ 1074 < e * 2 ^ k) × round t.0 k t.1 v)
+
+abbrev pub runs : Raw → ℕ → ℕ → Output → Type 0
+runs m a r bad = (allow m a && allow m r) ≡ false
+runs m a r o = ((allow m a && allow m r) ≡ true) ×
+    finish (rows m) (cap m a r) (gauss (len m) (prepare (rows m))) o
+
+-- A nonzero normal RHS entry supplies a cheap lower bound on its norm.
+abbrev pub large : Raw → ℕ → ℕ → Type 0
+large end r j = ⊥
+large (link row rs) r j =
+    let b = row.1 in
+    let sum = field b + field r in
+    ((0 < field b) × ((j + 1023 ≤ sum) ⊎
+        ((j + 1022 ≤ sum) × (2 ^ 105 ≤ mant r * mant b)))) ⊎ large rs r j
+
+-- A single large coefficient also suffices, provided b is nonzero.
+abbrev pub live : Raw → Type 0
+live end = ⊥
+live (link row rs) = (0 < field row.1) ⊎ live rs
+
+abbrev pub big_row : Seq ℕ → ℕ → ℕ → Type 0
+big_row end r j = ⊥
+big_row (link w ws) r j = ((0 < field w) × (j + 1023 ≤ field w + field r)) ⊎ big_row ws r j
+
+abbrev pub big_matrix : Raw → ℕ → ℕ → Type 0
+big_matrix end r j = ⊥
+big_matrix (link row rs) r j = big_row row.0 r j ⊎ big_matrix rs r j
+
+abbrev pub eligible : Raw → ℕ → ℕ → ℕ → Type 0
+eligible m a r t =
+    let j = field t in
+    (t < 2 ^ 63) × (t % (2 ^ 52) ≡ 0) ×
+    (j < 2047) × (0 < j) × (a < 2 ^ 63) × (r < 2 ^ 63) ×
+    (j ≤ field a) × (field a < 2047) × (0 < field r) × (field r < 2047) ×
+    (large m r j ⊎ ((live m × big_matrix m r j) ⊎ ((unpack t).0 * 2 ^ 1074 ≤ cap m a r)))
+
+abbrev pub ready : Bool → Raw → ℕ → ℕ → ℕ → Vec → Type 0
+ready strong m a r t x = eligible m a r t × accepted strong m t x

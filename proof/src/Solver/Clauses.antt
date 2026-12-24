@@ -1,0 +1,120 @@
+-- Each public clause can be discussed or retained separately.
+from Prim.Native.Nat use ℕ
+from FV.Solver.Model use
+    Answer, Clause, Exact, Finite, Matrix, MustSolve, Observation, OnSuccess, Singular,
+    SmallSystem, System, Unique, Valid, Vector, apply, arithmetic_fault, coefficients, distance,
+    diverged, fault, inconclusive, invalid, matrix_norm, norm, residual, rhs, scale, singular,
+    solved, values
+from RattleFloats.Rounds use round_rat
+from RattleFloats.Value use unit_error
+from RattleIeee.Float use binary64
+from native.Fin use Fin
+from reals.Rational.Rat use abs, nat, ℚ, 𝟘, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from std.Logic use ◌↔◌
+from std.Path use ◌≡◌
+
+-- This numerical policy is part of the draft, never chosen by a solver.
+abbrev pub tolerance : ℚ
+tolerance = nat 8 * unit_error binary64
+
+mod _ {n : ℕ} where
+  -- Execution. The relation cannot simply omit a difficult input.
+  abbrev pub Total : Clause n
+  Total p = (s : System n) → ((o : Observation n) × p s o) × (¬ (p s diverged))
+
+  abbrev pub Safe : Clause n
+  Safe p = (s : System n) → ¬ (p s fault)
+
+  abbrev pub Arithmetic : Clause n
+  Arithmetic p = (s : System n) → ¬ (p s arithmetic_fault)
+
+  -- Status discipline. Failure constructors have no vector payload.
+  abbrev pub InvalidData : Clause n
+  InvalidData p = (s : System n) → (p s invalid ↔ ¬ (Valid s))
+
+  abbrev pub HonestSingular : Clause n
+  HonestSingular p = (s : System n) → p s singular → Valid s × Singular s
+
+  abbrev pub HonestAbstention : Clause n
+  HonestAbstention p = (s : System n) → p s inconclusive → Valid s
+
+  abbrev pub SoundResult : Clause n
+  SoundResult = OnSuccess (λ s x. Valid s × Unique s × Finite x)
+
+  -- No normalization by a possibly zero quantity. Exact arithmetic
+  -- on the stored inputs and outputs, including subnormals.
+  abbrev pub Meets : System n → Answer n → Type 0
+  Meets s x = Valid s × Finite x × (residual s x ≤ tolerance * scale s x)
+
+  abbrev pub Residual : Clause n
+  Residual = OnSuccess Meets
+
+  abbrev pub SmallCoverage : Clause n
+  SmallCoverage p = (s : System n) → Valid s → Unique s → SmallSystem s → MustSolve p s
+
+  -- An independent coverage obligation for all magnitudes on the identity.
+  abbrev pub Identity : System n → Type 0
+  Identity s = (v : Vector n) (i : Fin n) → apply (coefficients s) v i ≡ v i
+
+  abbrev pub IdentityExact : Clause n
+  IdentityExact p = (s : System n) → Valid s → Identity s →
+      MustSolve p s × ((x : Answer n) → p s (solved x) → Finite x
+      × ((i : Fin n) → values x i ≡ rhs s i))
+
+  -- Stronger candidates. None is presumed to follow from the draft.
+  abbrev pub ZeroCoverage : Clause n
+  ZeroCoverage p = (s : System n) → Valid s → Unique s →
+      ((i : Fin n) → rhs s i ≡ 𝟘) → MustSolve p s
+
+  abbrev pub ZeroOnSuccess : Clause n
+  ZeroOnSuccess = OnSuccess (λ s x. Valid s → Unique s →
+      ((i : Fin n) → rhs s i ≡ 𝟘) → Finite x × ((i : Fin n) → values x i ≡ 𝟘))
+
+  -- A candidate to retain separately if broad small-system coverage changes.
+  abbrev pub LeadingZeroCoverage : Clause n
+  LeadingZeroCoverage p = (s : System n) → Valid s → Unique s → SmallSystem s →
+      ((i : Fin n) × (i.val ≡ 0) × (coefficients s i i ≡ 𝟘)) → MustSolve p s
+
+  abbrev pub Forward : Clause n
+  Forward = OnSuccess (λ s x. Valid s × Unique s × Finite x
+      × ((z : Vector n) → Exact s z → distance (values x) z ≤ tolerance * norm n z))
+
+  abbrev pub Rowwise : Clause n
+  Rowwise = OnSuccess (λ s x. Valid s × Finite x × ((i : Fin n) →
+      abs (apply (coefficients s) (values x) i - rhs s i)
+      ≤ tolerance * (FV.Solver.Model.sum n (λ j. abs (coefficients s i j) * abs (values x j))
+          + abs (rhs s i))))
+
+  abbrev pub Backward : Clause n
+  Backward = OnSuccess (λ s x. Valid s × Finite x × ((da : Matrix n) × (db : Vector n)
+      × (matrix_norm da ≤ tolerance * matrix_norm (coefficients s))
+      × (norm n db ≤ tolerance * norm n (rhs s))
+      × ((i : Fin n) → apply (λ j k. coefficients s j k + da j k) (values x) i
+          ≡ rhs s i + db i)))
+
+  abbrev pub CorrectRounding : Clause n
+  CorrectRounding = OnSuccess (λ s x. Valid s × Unique s × Finite x
+      × ((z : Vector n) → Exact s z → (i : Fin n) → x i ≡ round_rat binary64 (z i)))
+
+  abbrev pub SolveWhenPossible : Clause n
+  SolveWhenPossible p = (s : System n) → Valid s → Unique s →
+      ((x : Answer n) × Meets s x) → MustSolve p s
+
+  abbrev pub DetectSingular : Clause n
+  DetectSingular p = (s : System n) → Valid s → Singular s →
+      p s singular × ((o : Observation n) → p s o → o ≡ singular)
+
+  -- Equality of observations includes exact float encodings (signed zero too).
+  abbrev pub Repeatable : Clause n
+  Repeatable p = (s : System n) (u v : Observation n) → p s u → p s v → u ≡ v
+
+  abbrev pub Permutation : (Fin n → Fin n) → Type 0
+  Permutation f = (g : Fin n → Fin n) × ((i : Fin n) → g (f i) ≡ i)
+      × ((i : Fin n) → f (g i) ≡ i)
+
+  abbrev pub permute : System n → (Fin n → Fin n) → System n
+  permute s f = record { a = λ i. s.a (f i); b = λ i. s.b (f i) }
+
+  abbrev pub RowOrder : Clause n
+  RowOrder p = (s : System n) → Valid s → (f : Fin n → Fin n) → Permutation f →
+      (o : Observation n) → (p s o ↔ p (permute s f) o)

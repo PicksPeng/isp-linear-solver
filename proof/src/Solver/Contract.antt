@@ -1,0 +1,115 @@
+-- Common outcome contract, with 2x2 convenience constructors.
+-- The contract has no dependency on either implementation.
+from Prim.Native.Nat use ℕ, suc, zero
+from FV.Solver.Clauses use Identity
+from FV.Solver.Model use System, Singular, Unique, Vector, Exact, sum, coefficients, rhs, distance
+from FV.Solver.Positive use
+    Target, Request, Positive, MustSolve, Program, Observation, solved, invalid, singular,
+    inconclusive, fault, arithmetic_fault, diverged
+from FV.Solver.Precision use Dyadic, Meets, decode
+from FV.Solver.Tolerance use indices
+from FV.Solver.Questions use two_rows, pair
+from RattleFloats.Ieee use Float, binary64, of_bits
+from RattleFloats.Value use val
+from RattleFloats.Solve.Rat use lin, atom, follows, ◌&◌
+from native.Fin use Fin, succ
+from native.Int use ℤ
+from native.Bool use eqb
+from reals.Rational.Rat use 𝟘, ◌≤◌, ◌+◌, ◌*◌
+from reals.Rational.RatLaws use ℚ_algebra
+from reals.Solver.Order use abs-≤, max-≤
+from std.Bool use cond
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub system : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → System 2
+system a b c d u v =
+    let f = of_bits binary64 in
+    two_rows (pair (f a) (f b)) (pair (f c) (f d)) (pair (f u) (f v))
+
+abbrev pub answer : ℕ → ℤ → ℤ → Dyadic 2
+answer k x y = record { places = k; digits = λ l. cond (eqb l.val 0) x y }
+
+linear : (n : ℕ) (a x y : Vector n) →
+    sum n (λ i. a i * (x i + y i)) ≡ sum n (λ i. a i * x i) + sum n (λ i. a i * y i)
+linear zero a x y = lin tt (reify atom) unfold follows in tt
+linear (suc n) a x y = lin (linear n (λ i. a (succ i)) (λ i. x (succ i)) (λ i. y (succ i))) (reify atom) unfold follows in tt
+
+pub incompatible : {n : ℕ} (s : System n) → Singular s → ¬ (Unique s)
+incompatible {n} s (v,h,(i,nz)) (x,e,u) =
+    let y : Vector n = λ j. x j + v j in
+    let ok : Exact s y = λ j. linear n (coefficients s j) x v ∙
+             lin (e j & h j) (reify atom) unfold follows in tt in
+    nz (lin (u y ok i) (reify atom) unfold follows in tt)
+abbrev pub Post : {n : ℕ} → Float → System n → Observation n → Type 0
+Post eps s invalid = ¬ (Request eps s)
+Post eps s singular = Request eps s × Singular s
+Post eps s inconclusive = Request eps s × (¬ (Positive eps)) × (¬ (Identity s))
+Post {n} eps s (solved x) =
+    Unique s × Meets eps s x × (Identity s → (k : Fin n) → decode x k ≡ rhs s k)
+Post _ _ _ = ⊥
+
+pub same : (eps : Float) (v : Vector 2) → 𝟘 ≤ val eps → distance v v ≤ val eps
+same eps v h =
+    rw (indices.0, indices.1)
+      (max-≤ ℚ_algebra _ _ _
+        (abs-≤ ℚ_algebra _ _ (lin h (reify atom) unfold follows in tt)
+                             (lin h (reify atom) unfold follows in tt))
+        (max-≤ ℚ_algebra _ _ _
+          (abs-≤ ℚ_algebra _ _ (lin h (reify atom) unfold follows in tt)
+                               (lin h (reify atom) unfold follows in tt)) h))
+
+pub bad_request : {n : ℕ} (eps : Float) (s : System n) → ¬ (Request eps s) →
+    (o : Observation n) → Post eps s o → o ≡ invalid
+bad_request eps s bad invalid h = refl
+bad_request eps s bad (solved x) h = absurd (bad (h.1.0, h.1.1))
+bad_request eps s bad singular h = absurd (bad h.0)
+bad_request eps s bad inconclusive h = absurd (bad h.0)
+bad_request eps s bad diverged h = absurd h
+bad_request eps s bad fault h = absurd h
+bad_request eps s bad arithmetic_fault h = absurd h
+
+pub success : {n : ℕ} (eps : Float) (s : System n) → Request eps s → ¬ (Singular s) →
+    (¬ (Positive eps) → ¬ (Identity s) → ⊥) →
+    (o : Observation n) → Post eps s o → (x : Dyadic n) × (o ≡ solved x)
+success eps s req ns must (solved x) h = (x, refl)
+success eps s req ns must invalid h = absurd (h req)
+success eps s req ns must singular h = absurd (ns h.1)
+success eps s req ns must inconclusive h = absurd (must h.1 h.2)
+success eps s req ns must diverged h = absurd h
+success eps s req ns must fault h = absurd h
+success eps s req ns must arithmetic_fault h = absurd h
+
+
+-- Implementation-independent bridge. A total implementation returning Post
+-- satisfies every clause of the original relational target, even if it can
+-- choose between several accurate answers.
+mod _ {n : ℕ} (p : Program n)
+      (returns : (eps : Float) (s : System n) → (o : Observation n) × p eps s o)
+      (sound : (eps : Float) (s : System n) (o : Observation n) → p eps s o → Post eps s o) where
+  mandatory : (eps : Float) (s : System n) → Request eps s → ¬ (Singular s) →
+      (¬ (Positive eps) → ¬ (Identity s) → ⊥) → MustSolve p eps s
+  mandatory eps s req ns must =
+      let (o, h) = returns eps s in
+      let force = success eps s req ns must in
+      let (x, e) = force o (sound eps s o h) in
+      ((x, subst (p eps s) e h), λ r got. force r (sound eps s r got))
+
+  pub post_to_target : Target p
+  post_to_target = record {
+    total = λ eps s. (returns eps s, sound eps s diverged);
+    safe = λ eps s. sound eps s fault;
+    arithmetic = λ eps s. sound eps s arithmetic_fault;
+    reject = λ eps s bad.
+        let (o, h) = returns eps s in
+        let only = λ (r : Observation n) (got : p eps s r). bad_request eps s bad r (sound eps s r got) in
+        (subst (p eps s) (only o h) h, only);
+    invalid_only = λ eps s. sound eps s invalid;
+    honest_singular = λ eps s. sound eps s singular;
+    honest_abstention = λ eps s h. (sound eps s inconclusive h).0;
+    sound = λ eps s x h. let r = sound eps s (solved x) h in (r.0, r.1);
+    complete = λ eps s pos valid u. mandatory eps s (pos.0, valid)
+        (λ sing. incompatible s sing u) (λ np _. np pos);
+    identity = λ eps s req id.
+        (mandatory eps s req (λ (z, null, (k, nz)). nz (sym (id z k) ∙ null k)) (λ _ ni. ni id),
+         λ x h. (sound eps s (solved x) h).2 id)
+  }

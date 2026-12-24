@@ -1,0 +1,86 @@
+-- Draft 0.1. These are questions and contract definitions, not evidence.
+from Prim.Native.Nat use ℕ
+use FV.Solver.Clauses as C
+from FV.Solver.Model use Clause, Observation, Program, System
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Path use ◌≡◌
+
+pub data Name : Type 0 where
+  Total Safe Arithmetic InvalidData HonestSingular HonestAbstention : Name
+  SoundResult Residual SmallCoverage IdentityExact : Name
+  ZeroCoverage ZeroOnSuccess LeadingZeroCoverage : Name
+  Forward Rowwise Backward CorrectRounding SolveWhenPossible : Name
+  DetectSingular Repeatable RowOrder : Name
+
+abbrev pub meaning : {n : ℕ} → Name → Clause n
+meaning Total = C.Total
+meaning Safe = C.Safe
+meaning Arithmetic = C.Arithmetic
+meaning InvalidData = C.InvalidData
+meaning HonestSingular = C.HonestSingular
+meaning HonestAbstention = C.HonestAbstention
+meaning SoundResult = C.SoundResult
+meaning Residual = C.Residual
+meaning SmallCoverage = C.SmallCoverage
+meaning IdentityExact = C.IdentityExact
+meaning ZeroCoverage = C.ZeroCoverage
+meaning ZeroOnSuccess = C.ZeroOnSuccess
+meaning LeadingZeroCoverage = C.LeadingZeroCoverage
+meaning Forward = C.Forward
+meaning Rowwise = C.Rowwise
+meaning Backward = C.Backward
+meaning CorrectRounding = C.CorrectRounding
+meaning SolveWhenPossible = C.SolveWhenPossible
+meaning DetectSingular = C.DetectSingular
+meaning Repeatable = C.Repeatable
+meaning RowOrder = C.RowOrder
+
+abbrev pub Selection : Type 1
+Selection = Name → Type 0
+
+abbrev pub listed : List Name → Selection
+listed [] _ = ⊥
+listed (a ∷ rest) k = (k ≡ a) ⊎ listed rest k
+
+-- No assumed user decision. The review draft below is a separate set.
+abbrev pub committed_v0 : Selection
+committed_v0 = listed []
+
+abbrev pub draft_v1 : Selection
+draft_v1 = listed [
+    Total, Safe, Arithmetic, InvalidData, HonestSingular, HonestAbstention,
+    SoundResult, Residual, SmallCoverage, IdentityExact ]
+
+abbrev pub add : Selection → Name → Selection
+add d a k = d k ⊎ (k ≡ a)
+
+abbrev pub withdraw : Selection → Name → Selection
+withdraw d a k = d k × (k ≢ a)
+
+abbrev pub contract : (n : ℕ) → Selection → Clause n
+contract n d p = (k : Name) → d k → meaning k p
+
+-- Each inquiry is a type. Type checking these definitions does not answer it.
+mod _ (n : ℕ) where
+  abbrev pub BuildMeets : Program n → Name → Type 0
+  BuildMeets p k = meaning k p
+
+  abbrev pub Realizable : Selection → Type 1
+  Realizable d = (p : Program n) × contract n d p
+
+  abbrev pub Entails : Selection → Name → Type 1
+  Entails d k = (p : Program n) → contract n d p → meaning k p
+
+  abbrev pub CanViolate : Selection → Name → Type 1
+  CanViolate d k = (p : Program n) × contract n d p × (¬ (meaning k p))
+
+  abbrev pub Compatible : Selection → Name → Type 1
+  Compatible d k = (p : Program n) × contract n d p × meaning k p
+
+  abbrev pub CanObserve : Selection → System n → Observation n → Type 1
+  CanObserve d s o = (p : Program n) × contract n d p × p s o
+
+  -- To call the change retention, establish entailment and record a decision.
+  abbrev pub RetentionPremises : Selection → Name → Type 1
+  RetentionPremises d k = (¬ (d k)) × Entails d k

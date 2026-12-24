@@ -1,0 +1,60 @@
+-- Revision 0.2. A request is a binary64 tolerance and a system.
+from Prim.Native.Nat use ℕ
+use FV.Solver.Model as M
+from FV.Solver.Model use Answer, Finite, MustSolve, SmallSystem, System, Unique, Valid, invalid, residual, solved
+use FV.Solver.Review as R
+from RattleFloats.Proofs.ErrorFree use Good
+from RattleFloats.Value use val
+from RattleIeee.Float use Float
+from reals.Rational.Rat use 𝟘, ◌≤◌
+from std.Path use ◌≡◌
+
+abbrev pub Program : ℕ → Type 1
+Program n = Float → M.Program n
+
+abbrev pub Allowed : Float → Type 0
+Allowed eps = Good eps × (𝟘 ≤ val eps)
+
+-- Reuse the original safety, status, soundness and identity requirements.
+-- Keep the previous revision and its evidence intact.
+abbrev pub inherited : R.Selection
+inherited = R.withdraw (R.withdraw R.draft_v1 R.Residual) R.SmallCoverage
+
+mod _ {n : ℕ} where
+  abbrev pub Meets : Float → System n → Answer n → Type 0
+  Meets eps s x = Allowed eps × Valid s × Finite x × (residual s x ≤ val eps)
+
+  -- Chosen requirement, independent of the proposed coverage policy.
+  abbrev pub AbsoluteResidual : Program n → Type 0
+  AbsoluteResidual p = (eps : Float) (s : System n) (x : Answer n) →
+      p eps s (solved x) → Meets eps s x
+
+  abbrev pub InvalidTolerance : Program n → Type 0
+  InvalidTolerance p = (eps : Float) → ¬ (Allowed eps) → (s : System n) →
+      p eps s invalid × ((o : M.Observation n) → p eps s o → o ≡ invalid)
+
+  abbrev pub Attainable : Float → System n → Type 0
+  Attainable eps s = (x : Answer n) × Meets eps s x
+
+  abbrev pub SmallIfPossible : Program n → Type 0
+  SmallIfPossible p = (eps : Float) (s : System n) → Unique s → SmallSystem s →
+      Attainable eps s → MustSolve (p eps) s
+
+  -- Separate, stronger candidate. Not assumed by the draft.
+  abbrev pub SolveWhenPossible : Program n → Type 0
+  SolveWhenPossible p = (eps : Float) (s : System n) → Unique s →
+      Attainable eps s → MustSolve (p eps) s
+
+  pub record Draft (p : Program n) : Type 0 where
+    pub baseline : (eps : Float) → Allowed eps → R.contract n inherited (p eps)
+    pub invalid_tolerance : InvalidTolerance p
+    pub absolute : AbsoluteResidual p
+    pub small : SmallIfPossible p
+
+  pub guarantee : (p : Program n) → Draft p → (eps : Float) (s : System n) (x : Answer n) →
+      p eps s (solved x) → residual s x ≤ val eps
+  guarantee p d eps s x result = (d.absolute eps s x result).3
+
+  -- Strengthening availability needs no change to the residual criterion.
+  pub stronger_covers_small : (p : Program n) → SolveWhenPossible p → SmallIfPossible p
+  stronger_covers_small p all eps s unique _ feasible = all eps s unique feasible

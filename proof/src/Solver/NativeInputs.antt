@@ -1,0 +1,97 @@
+-- Check the integer representation all the way back to Rattle's IEEE semantics.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use ℕ, suc, zero, ◌<◌ as ◌<ₙ◌, ◌^◌
+from FV.Solver.Contract use system
+from FV.Solver.Machine use Z, field, mag, unpack, usable
+from FV.Solver.NativeNumbers use value, unit, nonneg, positive
+from FV.Solver.Positive use Request
+from FV.Solver.Tolerance use i, j, both
+from FV.Solver.Model use Finite
+from RattleFloats.Ieee use Float, binary64, of_bits, of_fields, fin, inf, nan
+from RattleFloats.Proofs.ErrorFree use Good
+from RattleFloats.Proofs.Fractions use //_same, nat-mul-//
+from RattleFloats.Proofs.RoundRat use bit_pos
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌, ◌✕◌
+from RattleFloats.Value use val, signed, IsFinite
+from RattleSep.Proofs.Ieee.Bits use of_bits-fits
+from RattleSep.Proofs.Ieee.Exact use HasValue, odd_sign
+from RattleSep.Proofs.Ieee.Fits use down_pos
+from native.Bool use eqb, leb
+from native.Nat use mul-one, add-zero, add_comm
+from native.Fin use Fin
+from reals.Rational.Rat use nat, 𝟘, ◌<◌, ◌*◌, ◌≤◌
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub f : ℕ → Float
+f = of_bits binary64
+
+from_fields : (s : Bool) (x t : ℕ) → x <ₙ 2047 →
+    HasValue (of_fields binary64 s x t) s
+       (N.◌*◌ (N.◌+◌ t (cond (eqb x 0) 0 (2 ^ 52))) (2 ^ N.◌-◌ x 1)) (2 ^ 1074)
+from_fields s zero t h = rw (add-zero t) (odd_sign 53 s t 0 1074)
+from_fields s (suc x) t h =
+    let e : eqb (suc x) 2047 ≡ false = grind_qf in
+    let u : eqb (suc x) 0 ≡ false = grind_qf in
+    let v : N.◌-◌ (suc x) 1 ≡ x = omega in
+    rw (e, u, v, add_comm t (2 ^ 52)) (odd_sign 53 s (N.◌+◌ (2 ^ 52) t) x 1074)
+
+read_value : (v : Float) (s : Bool) (m : ℕ) → HasValue v s m (2 ^ 1074) →
+    IsFinite v × (val v ≡ signed s (nat m * unit))
+unfolding val
+read_value (fin sign n e) s m (eq, h) =
+    let g = //_same _ _ _ _ (down_pos e) omega h in
+    (tt, rw eq (ap (signed s) (g ∙ sym (rw (mul-one m) at (nat-mul-// m 1 (2 ^ 1074))))))
+read_value (inf _) s m h = absurd h
+read_value (nan _ _ _) s m h = absurd h
+
+oriented : (s : Bool) (m : ℕ) → signed s (nat m * unit) ≡ value (cond s (0,m) (m,0))
+oriented true m = lin tt (reify atom) unfold follows in tt
+oriented false m = lin tt (reify atom) unfold follows in tt
+
+pub decode : (w : ℕ) → field w <ₙ 2047 → Good (f w) × (val (f w) ≡ value (unpack w))
+decode w h =
+    let g = from_fields (leb (2 ^ 63) w) (field w) (N.◌%◌ w (2 ^ 52)) h in
+    let (finite, exact) = read_value (f w) _ (mag w) g in
+    ((finite, of_bits-fits binary64 w), exact ∙ oriented _ _)
+
+special : (s : Bool) (t : ℕ) → ¬ (IsFinite (of_fields binary64 s 2047 t))
+special s t h =
+    let cases : (eqb t 0 ≡ true) ⊎ (eqb t 0 ≡ false) = grind_qf in
+    elim cases [ inl e ↦ rw e at h | inr e ↦ rw e at h ]
+
+pub finite : (w : ℕ) → Good (f w) → field w <ₙ 2047
+finite w h =
+    let no : ¬ (field w ≡ 2047) = λ eq.
+          special (leb (2 ^ 63) w) (N.◌%◌ w (2 ^ 52)) (rw eq at h.0) in
+    grind_qf
+
+pub eps_value : (e : ℕ) → field e <ₙ 2047 → (unpack e).1 ≡ 0 →
+    val (f e) ≡ nat (unpack e).0 * unit
+eps_value e small h =
+    (decode e small).1 ∙ lin (RattleFloats.Solve.Rat.multiple unit (ap nat h))
+                            (reify atom) unfold follows in tt
+
+pub valid : (a b c d u v e : ℕ) → usable a b c d u v e → Request (f e) (system a b c d u v)
+valid a b c d u v e h =
+    let ge = eps_value e h.6 h.7 in
+    let rows = λ (k : Fin 2). Finite ((system a b c d u v).a k) in
+    (((decode e h.6).0, lin (ge & nonneg (unpack e).0 ✕ bit_pos 1074) (reify atom) unfold follows in tt),
+      (omega, both rows (both _ (decode a h.0).0 (decode b h.1).0)
+                        (both _ (decode c h.2).0 (decode d h.3).0),
+              both _ (decode u h.4).0 (decode v h.5).0))
+
+pub nonnegative : (s : Bool) (m : ℕ) → 𝟘 ≤ value (cond s (0,m) (m,0)) → (cond {A = Z} s (0,m) (m,0)).1 ≡ 0
+nonnegative false m h = refl
+nonnegative true m h =
+    let below : 0 <ₙ m → value (0,m) < 𝟘 = λ pos. lin (positive m pos ✕ bit_pos 1074) (reify atom) unfold follows in tt in
+    let no : ¬ (0 <ₙ m) = λ pos. below pos h in
+    grind_qf
+
+pub checked : (a b c d u v e : ℕ) → Request (f e) (system a b c d u v) → usable a b c d u v e
+checked a b c d u v e (ok, req) =
+    let good = finite e ok.0 in
+    (finite a (req.1 i i), finite b (req.1 i j), finite c (req.1 j i), finite d (req.1 j j),
+     finite u (req.2 i), finite v (req.2 j), good,
+     nonnegative (leb (2 ^ 63) e) (mag e) (rw (decode e good).1 at ok.1))

@@ -1,0 +1,199 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from RattleOwnership.References use RefValue
+from FV.Solver.Square use Seq, len, Vec, Raw
+from FV.Solver.Elim use Rows
+from FV.Solver.Machine use Z
+from RattleIntegers.Integer use ℤ
+from RattleOwnership.References use MutValue
+from std.List use List
+from RattleIeee.Float use Float
+from FV.Solver.Rank use Mat
+from std.Bool use Bool
+
+abbrev pub Nat-impl-Drop-drop-size : ℕ → ℕ
+Nat-impl-Drop-drop-size x = x
+
+abbrev pub plus-size : RefValue ℕ → RefValue ℕ → ℕ → ℕ
+plus-size x y carry = x.now + y.now
+
+abbrev pub less-size : RefValue ℕ → RefValue ℕ → ℕ
+less-size x y = x.now + y.now
+abbrev pub minus-size : RefValue ℕ → RefValue ℕ → ℕ → ℕ
+minus-size x y borrow = x.now
+abbrev pub times_word-size : RefValue ℕ → ℕ → ℕ → ℕ
+times_word-size x d c = x.now
+abbrev pub add_column-size : RefValue ℕ → ℕ → MutValue ℕ → ℕ → ℕ
+add_column-size x d a c = x.now
+abbrev pub times-size : RefValue ℕ → RefValue ℕ → ℕ
+times-size x y = x.now
+abbrev pub estimate_digit-size : RefValue ℕ → RefValue ℕ → ℕ
+estimate_digit-size x d = d.now
+abbrev pub bit_divide-size : RefValue ℕ → RefValue ℕ → ℕ
+bit_divide-size x d = x.now + 1 - d.now
+abbrev pub subtract_column-size : RefValue ℕ → RefValue ℕ → ℕ → ℕ → ℕ
+subtract_column-size x d q borrow = x.now
+abbrev pub divide-size : RefValue ℕ → RefValue ℕ → ℕ
+divide-size x d = x.now
+abbrev pub scale-size : RefValue ℕ → RefValue ℕ → ℕ
+scale-size m e = m.now + 1 - e.now
+
+abbrev pub shifted-size : ℕ → ℕ → ℕ
+shifted-size x n = n
+
+
+abbrev pub Words-impl-Drop-drop-size : Seq ℕ → ℕ
+Words-impl-Drop-drop-size x = len x
+
+abbrev pub Input-impl-Drop-drop-size : Raw → ℕ
+Input-impl-Drop-drop-size x = len x
+
+abbrev pub Digits-impl-Drop-drop-size : Vec → ℕ
+Digits-impl-Drop-drop-size x = len x
+
+abbrev pub Table-impl-Drop-drop-size : Rows → ℕ
+Table-impl-Drop-drop-size x = len x
+
+abbrev pub count-size : RefValue (Seq ℕ) → ℕ
+count-size x = len x.now
+
+abbrev pub dimension-size : RefValue Raw → ℕ
+dimension-size x = len x.now
+
+abbrev pub finite_row-size : RefValue (Seq ℕ) → ℕ
+finite_row-size x = len x.now
+
+abbrev pub well-size : RefValue ℕ → RefValue Raw → ℕ
+well-size n x = len x.now
+
+abbrev pub cells-size : RefValue (Seq ℕ) → ℕ
+cells-size x = len x.now
+
+abbrev pub rows-size : RefValue Raw → ℕ
+rows-size x = len x.now
+
+abbrev pub pick-size : Vec → Z → Rows → ℕ
+pick-size a b m = len m
+
+abbrev pub cross-size : RefValue Z → RefValue Z → RefValue Vec → RefValue Vec → ℕ
+cross-size x0 x1 x2 x3 = len x2.now
+
+abbrev pub reduce-size : RefValue Vec → RefValue Z → RefValue Rows → ℕ
+reduce-size x0 x1 x2 = len x2.now
+
+abbrev pub subdot-size : Z → RefValue Vec → RefValue Vec → ℕ
+subdot-size x0 x1 x2 = len x1.now
+
+abbrev pub mult-size : RefValue Z → RefValue Vec → ℕ
+mult-size x0 x1 = len x1.now
+
+abbrev pub chain-size : RefValue Raw → RefValue ℕ → Rows → ℕ
+chain-size f prev m = len f.now
+abbrev pub quotients-size : RefValue ℕ → RefValue Vec → ℕ
+quotients-size d x = len x.now
+abbrev pub shrink-size : RefValue ℕ → Rows → ℕ
+shrink-size d m = len m
+
+abbrev pub rhsvec-size : RefValue Rows → ℕ
+rhsvec-size x0 = len x0.now
+
+abbrev pub copy_ok-size : RefValue Z → RefValue Vec → RefValue Vec → ℕ
+copy_ok-size x0 x1 x2 = len x1.now
+
+abbrev pub cost-size : RefValue Vec → ℕ
+cost-size x0 = len x0.now
+
+abbrev pub budget-size : RefValue Rows → ℕ
+budget-size x0 = len x0.now
+
+abbrev pub rounded-size : RefValue Z → RefValue ℕ → RefValue ℕ → Vec → ℕ
+rounded-size x0 x1 x2 x3 = len x3
+
+abbrev pub clean-size : RefValue Vec → ℕ
+clean-size x = len x.now
+abbrev pub chop-size : Vec → ℕ
+chop-size x = len x
+abbrev pub trim-size : ℕ → Vec → Z → ℕ
+trim-size k x b = k
+abbrev pub prepare-size : Rows → ℕ
+prepare-size m = len m
+
+abbrev pub Small-impl-Drop-drop-size : Vec → ℕ
+Small-impl-Drop-drop-size x = len x
+
+abbrev pub expand-size : Vec → ℕ
+expand-size x = len x
+
+abbrev pub accumulate-size : RefValue (Seq ℕ) → RefValue Vec → ℕ
+accumulate-size w x = len w.now
+
+abbrev pub diagonal-size : RefValue (Seq ℕ) → ℕ → ℕ
+diagonal-size w i = len w.now
+abbrev pub certify-size : Bool → ℕ → RefValue Raw → RefValue Vec → RefValue Vec → ℕ → ℕ
+certify-size s budget m x y i = len m.now
+
+abbrev pub fill_row-size : RefValue (Seq ℕ) → MutValue (List Float) → ℕ → ℕ
+fill_row-size w a j = len w.now
+abbrev pub fill_table-size : RefValue Raw → MutValue (List Float) → ℕ → ℕ → ℕ
+fill_table-size m a i n = len m.now
+
+abbrev pub Residues-impl-Drop-drop-size : Mat → ℕ
+Residues-impl-Drop-drop-size m = len m
+abbrev pub mod_row-size : RefValue (Seq ℕ) → ℕ
+mod_row-size a = len a.now
+abbrev pub mod_table-size : RefValue Raw → ℕ
+mod_table-size m = len m.now
+abbrev pub mod_cross-size : Z → Z → MutValue Vec → RefValue Vec → ℕ
+mod_cross-size a b x y = len x.old
+abbrev pub mod_step-size : RefValue Vec → Mat → ℕ
+mod_step-size p m = len m
+abbrev pub mod_pivots-size : RefValue Raw → Mat → ℕ
+mod_pivots-size f m = len f.now
+
+abbrev pub rhs_product-size : RefValue (Seq ℕ) → RefValue Raw → ℕ
+rhs_product-size a m = len a.now
+abbrev pub differs-size : RefValue Raw → RefValue Raw → ℕ
+differs-size rows m = len rows.now
+
+abbrev pub rhs_peak-size : RefValue Raw → ℕ
+rhs_peak-size m = len m.now
+abbrev pub large_rhs-size : RefValue Raw → ℕ → ℕ → ℕ
+large_rhs-size w r t = len w.now
+
+abbrev pub row_total-size : RefValue (Seq ℕ) → ℕ
+row_total-size xs = len xs.now
+abbrev pub matrix_peak-size : RefValue Raw → ℕ
+matrix_peak-size w = len w.now
+abbrev pub live_rhs-size : RefValue Raw → ℕ
+live_rhs-size w = len w.now
+abbrev pub big_row-size : RefValue (Seq ℕ) → ℕ → ℕ → ℕ
+big_row-size xs r t = len xs.now
+abbrev pub big_matrix-size : RefValue Raw → ℕ → ℕ → ℕ
+big_matrix-size w r t = len w.now
+
+abbrev pub test_rows-size : RefValue Raw → RefValue ℕ → RefValue ℕ → RefValue Vec → RefValue Vec → ℕ
+test_rows-size w l bound x y = len w.now
+
+abbrev pub high_row-size : RefValue (Seq ℕ) → MutValue (List ℤ) → ℕ → ℕ
+high_row-size w a j = len w.now
+abbrev pub high_table-size : RefValue Raw → MutValue (List ℤ) → ℕ → ℕ → ℕ
+high_table-size m a i n = len m.now
+
+abbrev pub Proposal-impl-Drop-drop-size : Vec → ℕ
+Proposal-impl-Drop-drop-size x = len x
+abbrev pub materialize-size : Vec → ℕ
+materialize-size x = len x
+abbrev pub dot_columns-size : RefValue (Seq ℕ) → RefValue Vec → ℕ → ℕ → ℕ
+dot_columns-size a x s t = len a.now
+
+abbrev pub high_total-size : RefValue (Seq ℕ) → ℕ
+high_total-size a = len a.now
+abbrev pub dominant96-size : RefValue Raw → ℕ → ℕ
+dominant96-size w i = len w.now
+abbrev pub finite_width-size : RefValue (Seq ℕ) → ℕ
+finite_width-size a = len a.now
+abbrev pub checked_height-size : RefValue Raw → ℕ → ℕ
+checked_height-size w n = len w.now
+
+

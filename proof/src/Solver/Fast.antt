@@ -1,0 +1,64 @@
+-- The certificate checker accepts any proposed vector, regardless of how
+-- it was constructed. Failure carries no information about the input.
+from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌*◌, ◌%◌, ◌/◌, ◌-◌, ◌^◌, ◌<◌, ◌≤◌
+from FV.Solver.Square use Raw, Seq, Vec, link, end, get, len
+from FV.Solver.Machine use Z, field, product
+from FV.Solver.Elim use cost
+from native.Bool use leb, ltb
+from std.Bool use Bool, false, true, cond
+from FV.Solver.Rank use passes
+from std.Path use ◌≡◌
+
+abbrev pub one : ℕ
+one = 2 ^ 52
+
+-- Truncate the magnitude towards zero in units of 2^-52.
+abbrev pub mant : ℕ → ℕ
+mant w = w % one + one
+abbrev pub units : ℕ → ℕ
+units w = let e = field w in
+    cond (ltb e 971) 0
+    (cond (ltb e 1023) (mant w / 2 ^ (1023 - e)) (mant w * 2 ^ (e - 1023)))
+
+abbrev pub q : ℕ → Z
+q w = cond (leb (2 ^ 63) w) (0, units w) (units w, 0)
+
+abbrev pub add : Z → Z → Z
+add a b = (a.0 + b.0, a.1 + b.1)
+
+abbrev pub dot : Seq ℕ → Vec → Z
+dot end x = (0,0)
+dot (link a r) end = (0,0)
+dot (link a r) (link b y) = add (product (q a) b) (dot r y)
+
+abbrev pub mass : Seq ℕ → ℕ
+mass end = 0
+mass (link a r) = units a + 1 + mass r
+
+abbrev pub small : Seq ℕ → Type 0
+small end = Unit {0}
+small (link a r) = (field a < 1033) × small r
+
+-- The residual is accumulated in units of 2^-104.
+abbrev pub limit : ℕ → ℕ
+limit e = cond (ltb (field e) 983)
+    (cond (ltb (field e) 982) (cond (ltb (field e) 979) (2 ^ 56) (2 ^ 60)) (2 ^ 63))
+    (2 ^ 64)
+
+abbrev pub row : Bool → ℕ → ℕ → Seq ℕ → ℕ → Vec → Type 0
+row strong budget i a b x =
+    let d = units (get 0 a i) in
+    let y = dot a x in
+    let l = y.0 + (q b).1 * one in
+    let r = y.1 + (q b).0 * one in
+    (len a ≡ len x) × small a × (field b < 1033) ×
+    (i ≡ 0 → ¬ ((d ≤ one) × (one ≤ d + 1))) × (strong ≡ true → mass a + 2 < d + d) ×
+    (l + cost x + one ≤ r + budget) × (r + cost x + one ≤ l + budget)
+
+abbrev pub check : Bool → ℕ → ℕ → Raw → Vec → Type 0
+check strong budget i end x = Unit {0}
+check strong budget i (link r rs) x = row strong budget i r.0 r.1 x × check strong budget (suc i) rs x
+
+abbrev pub accepted : Bool → Raw → ℕ → Vec → Type 0
+accepted strong m e x = (0 < len m) × (len m ≡ len x) ×
+    (e < 2 ^ 63) × (975 ≤ field e) × (field e < 2047) × check strong (limit e) 0 m x × (strong ≡ false → passes m)

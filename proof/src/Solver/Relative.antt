@@ -1,0 +1,46 @@
+-- Two independent limits on the same mathematical residual.
+from Prim.Native.Nat use ℕ
+from FV.Solver.Square use Raw, Vec, len, original, OK, Output, result, bad, deficient, unknown, vector
+from FV.Solver.Model use Singular, Unique, coefficients, apply, rhs, distance, norm, matrix_norm
+from FV.Solver.NativeInputs use f
+from FV.Solver.Positive use Positive
+from FV.Solver.Precision use Meets, decode
+from FV.Solver.Clauses use Identity
+from RattleFloats.Value use val
+from native.Fin use Fin
+from reals.Rational.Rat use 𝟘, ◌≤◌, ◌*◌, ◌+◌
+from std.Path use ◌≡◌
+
+abbrev pub Valid : Raw → ℕ → ℕ → Type 0
+Valid m a r = OK m a × OK m r
+
+-- Only the inputs set the scale. The independent zero-residual rule
+-- is retained for homogeneous systems.
+abbrev pub Scaled : Raw → ℕ → ℕ → Vec → Type 0
+Scaled m r k v =
+    let n = len m in
+    let s = original m in
+    let y = decode (result n k v) in
+    let b = norm n (rhs s) in
+    let error = distance (apply (coefficients s) y) (rhs s) in
+    (error ≤ val (f r) * (matrix_norm (coefficients s) + b)) ×
+    (b ≡ 𝟘 → error ≤ 𝟘)
+
+abbrev pub Both : Raw → ℕ → ℕ → ℕ → Vec → Type 0
+Both m a r k v =
+    Meets (f a) (original m) (result (len m) k v) × Scaled m r k v
+
+abbrev pub Sound : Raw → ℕ → ℕ → Output → Type 0
+Sound m a r bad = ¬ (Valid m a r)
+Sound m a r deficient = Valid m a r × Singular (original m)
+Sound m a r unknown = Valid m a r × ¬ (Positive (f a) × Positive (f r)) × ¬ (Identity (original m))
+Sound m a r (vector k v) =
+    let n = len m in
+    let s = original m in
+    Valid m a r × (len v ≡ n) × Unique s × Both m a r k v ×
+       (Identity s → (i : Fin n) → decode (result n k v) i ≡ rhs s i)
+
+abbrev pub Final : Raw → ℕ → ℕ → Output → Type 0
+Final m a r o = Sound m a r o ×
+    (Valid m a r → Positive (f a) → Positive (f r) → Unique (original m) →
+       (k : ℕ) × (v : Vec) × (o ≡ vector k v) × (len v ≡ len m) × Both m a r k v)

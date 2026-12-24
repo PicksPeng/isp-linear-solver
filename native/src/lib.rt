@@ -1,0 +1,1902 @@
+#![targets("x86_64-linux")]
+#![total]
+
+use core::marker::Model;
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[derive(Drop)]
+#[total]
+/// Canonical base-2^32 naturals. The positive limb invariant makes each tail smaller.
+pub enum Nat {
+    Zero,
+    More { lo: u32, hi: Box<Nat>, ghost pos: { 0 < lo + hi } },
+}
+
+impl Model for Nat {
+    ghost Value = { ℕ };
+    ghost Zero = { 0 };
+    ghost More = { λ lo hi. lo + 4294967296 * hi };
+    ghost any = { 0 };
+}
+
+fn zero(x: &Nat) -> bool
+    ensures { result ≡ eqb x.now 0 }
+{
+    match x {
+        Nat::Zero => true,
+        Nat::More { lo, hi } => false,
+    }
+}
+
+fn pack(lo: u32, hi: Nat) -> Nat
+    ensures { result ≡ lo + 4294967296 * hi }
+{
+    if lo == 0 && zero(&hi) {
+        return Nat::Zero;
+    }
+    Nat::More { lo, hi: Box::new(hi) }
+}
+
+// Little-endian carry propagation, checked including the word casts.
+fn plus(x: &Nat, y: &Nat, carry: u32) -> Nat
+    requires { carry ≤ 1 }
+    ensures { result ≡ x.now + y.now + carry }
+{
+    let (a, p) = split(x);
+    let (b, q) = split(y);
+    if zero(x) && zero(y) {
+        return pack(carry, Nat::Zero);
+    }
+    let s = a as u64 + b as u64 + carry as u64;
+    pack((s % 4294967296) as u32, plus(p, q, (s / 4294967296) as u32))
+}
+
+fn split(x: &Nat) -> (u32, &Nat)
+    ensures { x.now ≡ result.0 + 4294967296 * result.1.now }
+{
+    match x {
+        Nat::Zero => (0, x),
+        Nat::More { lo, hi } => (*lo, hi),
+    }
+}
+
+fn less(x: &Nat, y: &Nat) -> bool
+    ensures { result ≡ ltb x.now y.now }
+{
+    if zero(y) { return false; }
+    if zero(x) { return true; }
+    let (a, p) = split(x);
+    let (b, q) = split(y);
+    if a < b { !less(q, p) } else { less(p, q) }
+}
+
+fn minus(x: &Nat, y: &Nat, borrow: u32) -> Nat
+    requires { (borrow ≤ 1) × (y.now + borrow ≤ x.now) }
+    ensures { result + y.now + borrow ≡ x.now }
+{
+    if zero(x) { return Nat::Zero; }
+    let (a, p) = split(x);
+    let (b, q) = split(y);
+    let s = (a as u64 + 4294967296) - b as u64 - borrow as u64;
+    let take = if s < 4294967296 { 1 } else { 0 };
+    pack((s % 4294967296) as u32, minus(p, q, take))
+}
+
+fn times_word(x: &Nat, digit: u32, carry: u32) -> Nat
+    ensures { result ≡ x.now * digit + carry }
+{
+    if zero(x) { return pack(carry, Nat::Zero); }
+    let (a, p) = split(x);
+    let s = a as u64 * digit as u64 + carry as u64;
+    pack((s % 4294967296) as u32, times_word(p, digit, (s / 4294967296) as u32))
+}
+
+// Fuse one column of schoolbook multiplication with the incoming sum.
+// The maximum u64 sum is (2^32-1)^2 + 2*(2^32-1).
+fn add_column(x: &Nat, digit: u32, acc: &mut Nat, carry: u32)
+    ensures { acc.new ≡ x.now * digit + acc.old + carry }
+{
+    if zero(x) {
+        if carry != 0 { *acc = plus(acc, &pack(carry, Nat::Zero), 0); }
+        return;
+    }
+    let (a, p) = split(x);
+    match acc {
+        Nat::Zero => { *acc = times_word(x, digit, carry); }
+        Nat::More { lo, hi } => {
+            let s = a as u64 * digit as u64 + *lo as u64 + carry as u64;
+            add_column(p, digit, hi, (s / 4294967296) as u32);
+            *lo = (s % 4294967296) as u32;
+        }
+    }
+}
+
+fn times(x: &Nat, y: &Nat) -> Nat
+    ensures { result ≡ x.now * y.now }
+{
+    if zero(x) || zero(y) { return Nat::Zero; }
+    let (a, p) = split(x);
+    if zero(p) { return times_word(y, a, 0); }
+    let mut hi = pack(0, times(p, y));
+    if a != 0 { add_column(y, a, &mut hi, 0); }
+    hi
+}
+
+// Double the divisor on descent. On return append a quotient bit and
+// leave a nonnegative remainder strictly smaller than the divisor.
+fn bit_divide(x: &Nat, d: &Nat) -> (Nat, Nat)
+    requires { 0 < d.now }
+    ensures { (x.now ≡ result.0 * d.now + result.1) × (result.1 < d.now) }
+{
+    if less(x, d) { return (Nat::Zero, times_word(x, 1, 0)); }
+    let twice = plus(d, d, 0);
+    let (q, r) = bit_divide(x, &twice);
+    if less(&r, d) {
+        (plus(&q, &q, 0), r)
+    } else {
+        (plus(&q, &q, 1), minus(&r, d, 0))
+    }
+}
+
+// Estimate one radix-2^32 digit from the leading two divisor limbs and
+// corresponding three dividend limbs. Correctness never relies on this estimate.
+fn estimate_digit(x: &Nat, d: &Nat) -> u32 {
+    let (a, p) = split(d);
+    let (b, t) = split(p);
+    let (c, u) = split(x);
+    if !zero(t) { return estimate_digit(u, p); }
+    let (e, v) = split(u);
+    let f = split(v).0;
+    let top = a as u128 + (b as u128) * 4294967296;
+    if top == 0 { return 0; }
+    let value = c as u128 + (e as u128) * 4294967296 + (f as u128) * 18446744073709551616;
+    let q = value / top;
+    if q > 4294967295 { 4294967295 } else { q as u32 }
+}
+
+// Test q*d by subtracting its columns directly, without a product list.
+// A borrow past the top discards this proposal.
+fn subtract_column(x: &Nat, d: &Nat, q: u32, borrow: u32) -> Option<Nat>
+    ensures { (r : ℕ) → result ≡ Some r → x.now ≡ q * d.now + borrow + r }
+{
+    if zero(x) {
+        if zero(d) && borrow == 0 { return Some(Nat::Zero); }
+        return None;
+    }
+    let (a, tail) = split(x);
+    let (b, rest) = split(d);
+    let product = b as u64 * q as u64 + borrow as u64;
+    let diff = a as u64 + 4294967296 - product % 4294967296;
+    let carry = product / 4294967296 + if diff < 4294967296 { 1 } else { 0 };
+    if carry > 4294967295 { return None; }
+    let high = subtract_column(tail, rest, q, carry as u32)?;
+    Some(pack((diff % 4294967296) as u32, high))
+}
+
+// A digit may be appended only with an exact Euclidean remainder.
+fn trial_digit(x: &Nat, d: &Nat, q: u32) -> Option<Nat>
+    ensures { (r : ℕ) → result ≡ Some r → (x.now ≡ q * d.now + r) × (r < d.now) }
+{
+    let r = subtract_column(x, d, q, 0)?;
+    if less(&r, d) { Some(r) } else { None }
+}
+
+fn divide(x: &Nat, d: &Nat) -> (Nat, Nat)
+    requires { 0 < d.now }
+    ensures { (x.now ≡ result.0 * d.now + result.1) × (result.1 < d.now) }
+{
+    if less(x, d) { return (Nat::Zero, times_word(x, 1, 0)); }
+    let (a, tail) = split(x);
+    let (b, high) = split(d);
+    if b == 1 && zero(high) { return (times_word(x, 1, 0), Nat::Zero); }
+    let (q, r) = divide(tail, d);
+    let chunk = pack(a, r);
+    if less(&chunk, d) { return (pack(0, q), chunk); }
+    let digit = estimate_digit(&chunk, d);
+    if let Some(rem) = trial_digit(&chunk, d, digit) {
+        return (pack(digit, q), rem);
+    }
+    if digit > 0 {
+        if let Some(rem) = trial_digit(&chunk, d, digit - 1) {
+            return (pack(digit - 1, q), rem);
+        }
+    }
+    let (lo, rem) = bit_divide(&chunk, d);
+    (plus(&pack(0, q), &lo, 0), rem)
+}
+
+// Find a grid where even the largest absolute row sum fits the budget.
+fn scale(m: &Nat, eps: &Nat) -> (Nat, Nat)
+    requires { 0 < eps.now }
+    ensures { (result.1 ≡ 2 ^ result.0) × (m.now < eps.now * result.1) }
+{
+    if less(m, eps) { return (Nat::Zero, pack(1, Nat::Zero)); }
+    // Drop a full limb when even the truncated budget exceeds the limit.
+    let high = split(m).1;
+    if !less(high, eps) {
+        let (k, p) = scale(high, eps);
+        return (plus(&k, &wide(32), 0), pack(0, p));
+    }
+    let twice = plus(eps, eps, 0);
+    let (k, p) = scale(m, &twice);
+    let z = Nat::Zero;
+    (plus(&k, &z, 1), plus(&p, &p, 0))
+}
+
+fn wide(v: u64) -> Nat
+    ensures { result ≡ v }
+{
+    pack((v % 4294967296) as u32, pack((v / 4294967296) as u32, Nat::Zero))
+}
+
+// Exact multiplication by a power of two for binary64 unpacking.
+fn shifted(x: Nat, n: u64) -> Nat
+    ensures { result ≡ x * (2 ^ n) }
+{
+    if n == 0 || zero(&x) { return x; }
+    if n >= 32 { return pack(0, shifted(x, n - 32)); }
+    times_word(&x, 1u32 << (n as u32), 0)
+}
+
+fn field(w: u64) -> u64
+    ensures { result ≡ specs.field w }
+{
+    w % 9223372036854775808 / 4503599627370496
+}
+
+fn magnitude(w: u64) -> Nat
+    ensures { result ≡ specs.mag w }
+{
+    let e = field(w);
+    let f = w % 4503599627370496;
+    if e == 0 { wide(f) } else { shifted(wide(f + 4503599627370496), e - 1) }
+}
+
+#[derive(Drop)]
+#[total]
+pub struct Signed(pub Nat, pub Nat);
+
+impl Model for Signed {
+    ghost Value = { specs.Z };
+    ghost Signed = { λ p n. (p, n) };
+}
+
+fn unpack(w: u64) -> Signed
+    ensures { result ≡ specs.unpack w }
+{
+    let m = magnitude(w);
+    if w >= 9223372036854775808 {
+        Signed(Nat::Zero, m)
+    } else {
+        Signed(m, Nat::Zero)
+    }
+}
+
+// Consume temporary magnitudes so adding a zero part requires no copy.
+fn sum_owned(x: Nat, y: Nat) -> Nat
+    ensures { result ≡ x + y }
+{
+    if zero(&x) { return y; }
+    if zero(&y) { return x; }
+    plus(&x, &y, 0)
+}
+
+fn product(x: &Signed, y: &Signed) -> Signed
+    ensures { result ≡ specs.product x.now y.now }
+{
+    Signed(sum_owned(times(&x.0, &y.0), times(&x.1, &y.1)),
+           sum_owned(times(&x.0, &y.1), times(&x.1, &y.0)))
+}
+
+fn minor(a: &Signed, b: &Signed, c: &Signed, d: &Signed) -> Signed
+    ensures { result ≡ specs.minor a.now b.now c.now d.now }
+{
+    let x = product(a, d);
+    let y = product(b, c);
+    Signed(sum_owned(x.0, y.1), sum_owned(x.1, y.0))
+}
+
+// Negative nonintegral ratios round down by one more unit.
+fn floor_ratio(x: &Signed, d: &Nat, p: &Nat) -> Signed
+    requires { 0 < d.now }
+    ensures { specs.bound x.now d.now p.now result }
+{
+    if less(&x.0, &x.1) {
+        let n = times(p, &minus(&x.1, &x.0, 0));
+        let (q, r) = divide(&n, d);
+        if zero(&r) {
+            return Signed(Nat::Zero, q);
+        }
+        let z = Nat::Zero;
+        Signed(Nat::Zero, plus(&q, &z, 1))
+    } else {
+        let n = times(p, &minus(&x.0, &x.1, 0));
+        let (q, _) = divide(&n, d);
+        Signed(q, Nat::Zero)
+    }
+}
+
+fn ratio(x: Signed, d: &Signed, k: &Nat, p: &Nat) -> Signed
+    requires { ¬ (specs.zero d.now) }
+    requires { p.now ≡ 2 ^ k.now }
+    ensures { specs.ratio x d.now k.now result }
+{
+    if less(&d.1, &d.0) {
+        floor_ratio(&x, &minus(&d.0, &d.1, 0), p)
+    } else {
+        floor_ratio(&Signed(x.1, x.0), &minus(&d.1, &d.0, 0), p)
+    }
+}
+
+fn same(a: &Signed, b: &Signed, u: &Signed, v: &Signed, w: &Signed) -> bool
+    ensures {
+              (result ≡ true → specs.same a.now b.now u.now v.now w.now) ×
+              (result ≡ false → ¬ (specs.same a.now b.now u.now v.now w.now))
+    }
+{
+    let x = product(a, u);
+    let y = product(b, v);
+    let step = shifted(wide(1), 1074);
+    let l = plus(&plus(&x.0, &y.0, 0), &times(&w.1, &step), 0);
+    let r = plus(&plus(&x.1, &y.1, 0), &times(&w.0, &step), 0);
+    !less(&l, &r) && !less(&r, &l)
+}
+
+fn mass(a: &Signed, b: &Signed) -> Nat
+    ensures { result ≡ specs.mass a.now b.now }
+{
+    plus(&plus(&a.0, &a.1, 0), &plus(&b.0, &b.1, 0), 0)
+}
+
+#[derive(Drop)]
+#[total]
+enum Reply {
+    Reject,
+    Flat,
+    Skip,
+    Exact(Signed, Signed),
+    Approx(Nat, Signed, Signed),
+}
+
+impl Model for Reply {
+    ghost Value = { specs.Reply };
+    ghost Reject = { specs.reject };
+    ghost Flat = { specs.flat };
+    ghost Skip = { specs.skip };
+    ghost Exact = { specs.exact };
+    ghost Approx = { specs.approx };
+}
+
+fn calculate(a: Signed, b: Signed, c: Signed, d: Signed, u: Signed, v: Signed, eps: Nat) -> Reply
+    ensures { specs.core a b c d u v eps result }
+{
+    let det = minor(&a, &b, &c, &d);
+    if !less(&det.0, &det.1) && !less(&det.1, &det.0) { return Reply::Flat; }
+    if same(&a, &b, &u, &v, &u) && same(&c, &d, &u, &v, &v) {
+        return Reply::Exact(u, v);
+    }
+    if zero(&eps) { return Reply::Skip; }
+    let m = mass(&a, &b);
+    let n = mass(&c, &d);
+    let (k, p) = if less(&m, &n) { scale(&n, &eps) } else { scale(&m, &eps) };
+    let x = ratio(minor(&u, &b, &v, &d), &det, &k, &p);
+    let y = ratio(minor(&a, &u, &c, &v), &det, &k, &p);
+    Reply::Approx(k, x, y)
+}
+
+fn machine(a: u64, b: u64, c: u64, d: u64, u: u64, v: u64, e: u64) -> Reply
+    ensures { specs.accepts a b c d u v e result }
+{
+    if field(a) == 2047 || field(b) == 2047 || field(c) == 2047 || field(d) == 2047
+        || field(u) == 2047 || field(v) == 2047 || field(e) == 2047 {
+        return Reply::Reject;
+    }
+    let eps = unpack(e);
+    if !zero(&eps.1) { return Reply::Reject; }
+    calculate(unpack(a), unpack(b), unpack(c), unpack(d), unpack(u), unpack(v), eps.0)
+}
+
+#[derive(Drop)]
+#[total]
+pub enum Outcome {
+    Invalid,
+    Singular,
+    Inconclusive,
+    Solved(Nat, Signed, Signed),
+}
+
+impl Model for Outcome {
+    ghost Value = { specs.Observation 2 };
+    ghost Invalid = { specs.invalid };
+    ghost Singular = { specs.singular };
+    ghost Inconclusive = { specs.inconclusive };
+    ghost Solved = { λ k x y. specs.solved (specs.pair k x y) };
+}
+
+fn finish(r: Reply) -> Outcome
+    ensures { result ≡ specs.observe r }
+{
+    match r {
+        Reply::Reject => Outcome::Invalid,
+        Reply::Flat => Outcome::Singular,
+        Reply::Skip => Outcome::Inconclusive,
+        Reply::Exact(x, y) => Outcome::Solved(wide(1074), x, y),
+        Reply::Approx(k, x, y) => Outcome::Solved(k, x, y),
+    }
+}
+
+/// Solve [[a,b],[c,d]] * [x,y] = [u,v]. Arguments are binary64 bit patterns.
+/// The contract covers every pattern, including both signed zeros and NaNs.
+#[total]
+pub fn solve(a: u64, b: u64, c: u64, d: u64, u: u64, v: u64, e: u64) -> Outcome
+    ensures { specs.Final a b c d u v e result }
+{
+    finish(machine(a, b, c, d, u, v, e))
+}
+
+// Arbitrary square systems. The binary64 words stay intact until validation.
+ghost { use FV.Solver.Square as sq };
+ghost { use FV.Solver.Elim as el };
+
+#[derive(Drop)]
+#[total]
+pub enum Words {
+    Empty,
+    More(u64, Box<Words>),
+}
+
+impl Model for Words {
+    ghost Value = { sq.Seq ℕ };
+    ghost Empty = { sq.end };
+    ghost More = { λ a t. sq.link a t };
+}
+
+#[derive(Drop)]
+#[total]
+pub enum Input {
+    Empty,
+    More(Words, u64, Box<Input>),
+}
+
+impl Model for Input {
+    ghost Value = { sq.Raw };
+    ghost Empty = { sq.end };
+    ghost More = { λ a b t. sq.link (a,b) t };
+}
+
+#[derive(Drop)]
+#[total]
+pub enum Digits {
+    Empty,
+    More(Signed, Box<Digits>),
+}
+
+impl Model for Digits {
+    ghost Value = { sq.Vec };
+    ghost Empty = { sq.end };
+    ghost More = { λ a t. sq.link a t };
+}
+
+#[derive(Drop)]
+#[total]
+enum Table {
+    Empty,
+    More(Digits, Signed, Box<Table>),
+}
+
+impl Model for Table {
+    ghost Value = { el.Rows };
+    ghost Empty = { sq.end };
+    ghost More = { λ a b t. sq.link (a,b) t };
+}
+
+fn count(w: &Words) -> Nat
+    ensures { result ≡ sq.len w.now }
+{
+    match w {
+        Words::Empty => Nat::Zero,
+        Words::More(_, t) => plus(&count(t), &wide(0), 1),
+    }
+}
+
+fn dimension(m: &Input) -> Nat
+    ensures { result ≡ sq.len m.now }
+{
+    match m {
+        Input::Empty => Nat::Zero,
+        Input::More(_, _, t) => plus(&dimension(t), &wide(0), 1),
+    }
+}
+
+fn finite_row(w: &Words) -> bool
+    ensures { result ≡ el.finite w.now }
+{
+    match w {
+        Words::Empty => true,
+        Words::More(a, t) => field(*a) < 2047 && finite_row(t),
+    }
+}
+
+fn equal(a: &Nat, b: &Nat) -> bool
+    ensures { result ≡ eqb a.now b.now }
+{
+    !less(a, b) && !less(b, a)
+}
+
+fn well(n: &Nat, m: &Input) -> bool
+    ensures { result ≡ el.well n.now m.now }
+{
+    match m {
+        Input::Empty => true,
+        Input::More(a, b, t) => equal(&count(a), n) && field(*b) < 2047
+            && finite_row(a) && well(n, t),
+    }
+}
+
+fn cells(w: &Words) -> Digits
+    ensures { result ≡ el.cells w.now }
+{
+    match w {
+        Words::Empty => Digits::Empty,
+        Words::More(a, t) => Digits::More(unpack(*a), Box::new(cells(t))),
+    }
+}
+
+fn rows(w: &Input) -> Table
+    ensures { result ≡ el.rows w.now }
+{
+    match w {
+        Input::Empty => Table::Empty,
+        Input::More(a, b, t) => Table::More(cells(a), unpack(*b), Box::new(rows(t))),
+    }
+}
+
+fn clone_z(a: &Signed) -> Signed
+    ensures { result ≡ a.now }
+{
+    Signed(times_word(&a.0, 1, 0), times_word(&a.1, 1, 0))
+}
+
+fn first(a: &Digits) -> Signed
+    ensures { result ≡ el.head a.now }
+{
+    match a {
+        Digits::Empty => Signed(Nat::Zero, Nat::Zero),
+        Digits::More(x, _) => clone_z(x),
+    }
+}
+
+fn tail(a: &Digits) -> &Digits
+    ensures { result.now ≡ el.rest a.now }
+{
+    match a {
+        Digits::Empty => a,
+        Digits::More(_, t) => t,
+    }
+}
+
+fn vanishes(a: &Signed) -> bool
+    ensures { result ≡ el.vanishes a.now }
+{
+    equal(&a.0, &a.1)
+}
+
+// Extract the first nonzero pivot, preserving every other equation.
+fn pick(a: Digits, b: Signed, m: Table) -> ((Digits, Signed), Table)
+    ensures { result ≡ el.pick (a,b) m }
+{
+    match m {
+        Table::Empty => ((a, b), Table::Empty),
+        Table::More(r, s, t) => {
+            if vanishes(&first(&a)) {
+                let (p, rest) = pick(r, s, Box::into_inner(t));
+                (p, Table::More(a, b, Box::new(rest)))
+            } else {
+                ((a, b), Table::More(r, s, t))
+            }
+        }
+    }
+}
+
+fn cross(a: &Signed, b: &Signed, x: &Digits, y: &Digits) -> Digits
+    ensures { result ≡ el.cross a.now b.now x.now y.now }
+{
+    match x {
+        Digits::Empty => Digits::Empty,
+        Digits::More(c, t) => Digits::More(minor(a, b, &first(y), c),
+            Box::new(cross(a, b, t, tail(y)))),
+    }
+}
+
+fn reduce(p: &Digits, b: &Signed, m: &Table) -> Table
+    ensures { result ≡ el.reduce (p.now,b.now) m.now }
+{
+    match m {
+        Table::Empty => Table::Empty,
+        Table::More(r, s, t) => {
+            let a = first(p);
+            let c = first(r);
+            Table::More(cross(&a, &c, tail(r), tail(p)), minor(&a, &c, b, s),
+                Box::new(reduce(p, b, t)))
+        }
+    }
+}
+
+fn subdot(b: Signed, x: &Digits, y: &Digits) -> Signed
+    ensures { result ≡ el.subdot b x.now y.now }
+{
+    match x {
+        Digits::Empty => b,
+        Digits::More(a, t) => {
+            let u = product(a, &first(y));
+            subdot(Signed(sum_owned(b.0, u.1), sum_owned(b.1, u.0)), t, tail(y))
+        }
+    }
+}
+
+fn mult(a: &Signed, x: &Digits) -> Digits
+    ensures { result ≡ el.mult a.now x.now }
+{
+    match x {
+        Digits::Empty => Digits::Empty,
+        Digits::More(c, t) => Digits::More(product(a, c), Box::new(mult(a, t))),
+    }
+}
+
+
+// A row may have many low zero limbs after importing binary64 values.
+// Cancel a limb only when every coefficient and its RHS are divisible.
+fn low(x: &Signed) -> bool
+    ensures { result ≡ el.low x.now }
+{
+    split(&x.0).0 == 0 && split(&x.1).0 == 0
+}
+
+fn upper(a: Nat) -> Nat
+    ensures { result ≡ a / 4294967296 }
+{
+    match a {
+        Nat::Zero => Nat::Zero,
+        Nat::More { lo, hi } => Box::into_inner(hi),
+    }
+}
+
+fn high(a: Signed) -> Signed
+    ensures { result ≡ el.high a }
+{
+    Signed(upper(a.0), upper(a.1))
+}
+
+fn clean(x: &Digits) -> bool
+    ensures { result ≡ el.clean x.now }
+{
+    match x {
+        Digits::Empty => true,
+        Digits::More(a, t) => low(a) && clean(t),
+    }
+}
+
+fn chop(x: Digits) -> Digits
+    ensures { result ≡ el.chop x }
+{
+    match x {
+        Digits::Empty => Digits::Empty,
+        Digits::More(a, t) => Digits::More(high(a), Box::new(chop(Box::into_inner(t)))),
+    }
+}
+
+fn trim(k: u64, x: Digits, b: Signed) -> (Digits, Signed)
+    ensures { result ≡ el.trim k (x,b) }
+{
+    if k == 0 || !low(&b) || !clean(&x) { return (x, b); }
+    trim(k - 1, chop(x), high(b))
+}
+
+fn prepare(m: Table) -> Table
+    ensures { result ≡ el.prepare m }
+{
+    match m {
+        Table::Empty => Table::Empty,
+        Table::More(x, b, t) => {
+            let (v, y) = trim(64, x, b);
+            Table::More(v, y, Box::new(prepare(Box::into_inner(t))))
+        }
+    }
+}
+
+// Cancellation is transactional at row granularity. If any remainder
+// is nonzero, keep the original equation, including its right-hand side.
+fn gap(a: &Signed) -> Nat
+    ensures { result ≡ el.gap a.now }
+{
+    if less(&a.0, &a.1) { minus(&a.1, &a.0, 0) }
+    else { minus(&a.0, &a.1, 0) }
+}
+
+fn qr(x: &Nat, d: &Nat) -> (Nat, Nat)
+    requires { 0 < d.now }
+    ensures { (result.0 ≡ x.now / d.now) × (result.1 ≡ x.now % d.now) }
+{
+    divide(x, d)
+}
+
+fn quotient(d: &Nat, a: &Signed) -> (Signed, bool)
+    requires { 0 < d.now }
+    ensures { (result.0 ≡ el.quot d.now a.now) × (result.1 ≡ el.divides d.now a.now) }
+{
+    let (q, r) = qr(&gap(a), d);
+    let ok = zero(&r);
+    if less(&a.0, &a.1) { (Signed(Nat::Zero, q), ok) }
+    else { (Signed(q, Nat::Zero), ok) }
+}
+
+fn quotients(d: &Nat, v: &Digits) -> (Digits, bool)
+    requires { 0 < d.now }
+    ensures { (result.0 ≡ el.quotients d.now v.now) × (result.1 ≡ el.divisible d.now v.now) }
+{
+    match v {
+        Digits::Empty => (Digits::Empty, true),
+        Digits::More(a, tail) => {
+            let (q, ok) = quotient(d, a);
+            let (t, rest) = quotients(d, tail);
+            (Digits::More(q, Box::new(t)), ok && rest)
+        }
+    }
+}
+
+fn shorten(d: &Nat, x: Digits, b: Signed) -> (Digits, Signed)
+    ensures { result ≡ el.shorten d.now (x,b) }
+{
+    if zero(d) { return (x,b); }
+    let (y,ok) = quotient(d, &b);
+    if !ok { return (x,b); }
+    let (v,good) = quotients(d, &x);
+    if good { (v,y) } else { (x,b) }
+}
+
+fn shrink(d: &Nat, m: Table) -> Table
+    ensures { result ≡ el.shrink d.now m }
+{
+    match m {
+        Table::Empty => Table::Empty,
+        Table::More(x,b,t) => {
+            let (v,y) = shorten(d,x,b);
+            Table::More(v,y,Box::new(shrink(d,Box::into_inner(t))))
+        }
+    }
+}
+
+// A common nonzero denominator represents an exact solution.
+// A zero denominator reports a rank deficiency.
+fn chain(fuel: &Input, prev: &Nat, m: Table) -> (Signed, Digits)
+    ensures { result ≡ el.chain (sq.len fuel.now) prev.now m }
+{
+    match fuel {
+        Input::Empty => (Signed(wide(1), Nat::Zero), Digits::Empty),
+        Input::More(_, _, f) => match m {
+            Table::Empty => (Signed(Nat::Zero, Nat::Zero), Digits::Empty),
+            Table::More(a, b, t) => {
+                let ((p, u), rest) = pick(a, b, Box::into_inner(t));
+                let pivot = first(&p);
+                if vanishes(&pivot) {
+                    return (Signed(Nat::Zero, Nat::Zero), Digits::Empty);
+                }
+                let divisor = gap(&pivot);
+                let (d, y) = chain(f, &divisor, shrink(prev, reduce(&p, &u, &rest)));
+                let x = subdot(product(&u, &d), tail(&p), &y);
+                // If division is exact, the solved tail needs no rescaling.
+                if !zero(&divisor) {
+                    let (q, ok) = quotient(&divisor, &x);
+                    if ok {
+                        let head = if less(&pivot.0, &pivot.1) { Signed(q.1, q.0) } else { q };
+                        return (d, Digits::More(head, Box::new(y)));
+                    }
+                }
+                (product(&pivot, &d), Digits::More(x, Box::new(mult(&pivot, &y))))
+            }
+        },
+    }
+}
+
+fn gauss(fuel: &Input, m: Table) -> (Signed, Digits)
+    ensures { result ≡ el.gauss (sq.len fuel.now) m }
+{
+    chain(fuel, &wide(1), m)
+}
+
+fn rhsvec(m: &Table) -> Digits
+    ensures { result ≡ el.rhsvec m.now }
+{
+    match m {
+        Table::Empty => Digits::Empty,
+        Table::More(_, b, t) => Digits::More(clone_z(b), Box::new(rhsvec(t))),
+    }
+}
+
+fn copy_ok(d: &Signed, x: &Digits, y: &Digits) -> bool
+    ensures { result ≡ el.same d.now x.now y.now }
+{
+    match x {
+        Digits::Empty => true,
+        Digits::More(a, t) => {
+            let p = Signed(shifted(wide(1), 1074), Nat::Zero);
+            vanishes(&minor(&p, d, &first(y), a)) && copy_ok(d, t, tail(y))
+        }
+    }
+}
+
+fn cost(x: &Digits) -> Nat
+    ensures { result ≡ el.cost x.now }
+{
+    match x {
+        Digits::Empty => Nat::Zero,
+        Digits::More(a, t) => plus(&plus(&a.0, &a.1, 0), &cost(t), 0),
+    }
+}
+
+fn budget(m: &Table) -> Nat
+    ensures { result ≡ el.budget m.now }
+{
+    match m {
+        Table::Empty => Nat::Zero,
+        Table::More(a, _, t) => plus(&cost(a), &budget(t), 0),
+    }
+}
+
+fn rounded(d: &Signed, k: &Nat, p: &Nat, x: Digits) -> Digits
+    requires { ¬ (specs.zero d.now) }
+    requires { p.now ≡ 2 ^ k.now }
+    ensures { el.round d.now k.now x result }
+{
+    match x {
+        Digits::Empty => Digits::Empty,
+        Digits::More(a, t) => Digits::More(ratio(a, d, k, p),
+            Box::new(rounded(d, k, p, Box::into_inner(t)))),
+    }
+}
+
+#[derive(Drop)]
+#[total]
+pub enum Solution {
+    Invalid,
+    Singular,
+    Inconclusive,
+    Solved(Nat, Digits),
+}
+
+impl Model for Solution {
+    ghost Value = { sq.Output };
+    ghost Invalid = { sq.bad };
+    ghost Singular = { sq.deficient };
+    ghost Inconclusive = { sq.unknown };
+    ghost Solved = { λ k v. sq.vector k v };
+}
+
+fn finish_square(m: &Table, e: &Nat, d: Signed, x: Digits) -> Solution
+    ensures { el.finish m.now e.now (d,x) result }
+{
+    if vanishes(&d) { return Solution::Singular; }
+    let b = rhsvec(m);
+    if copy_ok(&d, &x, &b) { return Solution::Solved(wide(1074), b); }
+    if zero(e) { return Solution::Inconclusive; }
+    let (k, p) = scale(&budget(m), e);
+    let digits = rounded(&d, &k, &p, x);
+    Solution::Solved(k, digits)
+}
+
+fn run_square(w: &Input, e: u64) -> Solution
+    ensures { el.runs w.now e result }
+{
+    let n = dimension(w);
+    let eps = unpack(e);
+    if zero(&n) || field(e) == 2047 || !zero(&eps.1) || !well(&n, w) {
+        return Solution::Invalid;
+    }
+    let a = rows(w);
+    let (d, x) = gauss(w, prepare(rows(w)));
+    finish_square(&a, &eps.0, d, x)
+}
+
+
+// Fixed point in units of 2^-52. The independent checker below allows
+// one grid unit of uncertainty per original coefficient and RHS.
+ghost { use FV.Solver.Fast as fast };
+
+#[derive(Drop)]
+#[total]
+enum Small {
+    Nil,
+    Next(u64, u64, Box<Small>),
+}
+
+impl Model for Small {
+    ghost Value = { sq.Vec };
+    ghost Nil = { sq.end };
+    ghost Next = { λ p n t. sq.link (p,n) t };
+}
+
+fn expand(x: Small) -> Digits
+    ensures { result ≡ x }
+{
+    match x {
+        Small::Nil => Digits::Empty,
+        Small::Next(p, n, t) =>
+            Digits::More(Signed(wide(p), wide(n)), Box::new(expand(Box::into_inner(t)))),
+    }
+}
+
+fn power(n: u64) -> u64
+    requires { n ≤ 52 }
+    ensures { result ≡ 2 ^ n }
+{
+    1u64 << (n as u32)
+}
+
+fn fixed(w: u64) -> Option<u64>
+    ensures { (x : ℕ) → result ≡ Some x → (fast.units w ≡ x) × (specs.field w < 1033) }
+{
+    let e = field(w);
+    if e < 971 { return Some(0); }
+    let m = w % 4503599627370496 + 4503599627370496;
+    if e < 1023 {
+        return m.checked_div(power(1023-e));
+    }
+    if e >= 1033 { return None; }
+    m.checked_mul(power(e-1023))
+}
+
+fn parts_fast(w: u64) -> Option<(u64, u64)>
+    ensures { (x : specs.Z) → result ≡ Some x → (fast.q w ≡ x) × (specs.field w < 1033) }
+{
+    let a = fixed(w)?;
+    if w >= 9223372036854775808 { Some((0, a)) } else { Some((a, 0)) }
+}
+
+fn accumulate(w: &Words, x: &Small) -> Option<(u128, u128, u128, u128)>
+    ensures {
+        (r : ℕ × ℕ × ℕ × ℕ) → result ≡ Some r →
+        (sq.len w.now ≡ sq.len x.now) × fast.small w.now ×
+        (fast.dot w.now x.now ≡ (r.0,r.1)) × (fast.mass w.now ≡ r.2) × (el.cost x.now ≡ r.3)
+    }
+{
+    match (w,x) {
+        (Words::Empty, Small::Nil) => Some((0,0,0,0)),
+        (Words::More(a,t), Small::Next(p,n,v)) => {
+            let (u,w) = parts_fast(*a)?;
+            let (l,r,m,c) = accumulate(t,v)?;
+            let pos = l.checked_add(u as u128 * *p as u128)?.checked_add(w as u128 * *n as u128)?;
+            let neg = r.checked_add(w as u128 * *p as u128)?.checked_add(u as u128 * *n as u128)?;
+            Some((pos,neg,m.checked_add(u as u128 + w as u128 + 1)?,
+                  c.checked_add(*p as u128 + *n as u128)?))
+        }
+        _ => None,
+    }
+}
+
+fn diagonal(a: &Words, i: u64) -> u64
+    ensures { result ≡ sq.get 0 a.now i }
+{
+    match a {
+        Words::Empty => 0,
+        Words::More(w,t) => if i == 0 { *w } else { diagonal(t, i-1) },
+    }
+}
+
+
+// A second certificate for systems without a dominant diagonal. Project
+// the original, unrounded dyadics and all minors modulo 65537.
+ghost { use FV.Solver.Rank as rank };
+
+#[derive(Drop)]
+#[total]
+enum Residues {
+    Empty,
+    More(Small, Box<Residues>),
+}
+
+impl Model for Residues {
+    ghost Value = { rank.Mat };
+    ghost Empty = { sq.end };
+    ghost More = { λ a t. sq.link a t };
+}
+
+fn residue(w: u64) -> (u64, u64)
+    ensures { result ≡ rank.residue w }
+{
+    let e = field(w);
+    let m = w % 4503599627370496 + if e == 0 { 0 } else { 4503599627370496 };
+    let k = if e == 0 { 0 } else { (e-1) % 32 };
+    let v = ((m % 65537) as u128 * power(k) as u128 % 65537) as u64;
+    if w >= 9223372036854775808 { (0,v) } else { (v,0) }
+}
+
+fn mod_row(a: &Words) -> Small
+    ensures { result ≡ rank.read_row a.now }
+{
+    match a {
+        Words::Empty => Small::Nil,
+        Words::More(w,t) => {
+            let (p,n) = residue(*w);
+            Small::Next(p,n,Box::new(mod_row(t)))
+        }
+    }
+}
+
+fn mod_table(m: &Input) -> Residues
+    ensures { result ≡ rank.read m.now }
+{
+    match m {
+        Input::Empty => Residues::Empty,
+        Input::More(a,_,t) => Residues::More(mod_row(a),Box::new(mod_table(t))),
+    }
+}
+
+fn mod_head(x: &Small) -> (u64,u64)
+    ensures { result ≡ el.head x.now }
+{
+    match x {
+        Small::Nil => (0,0),
+        Small::Next(p,n,_) => (*p,*n),
+    }
+}
+
+fn mod_tail(x: &Small) -> &Small
+    ensures { result.now ≡ el.rest x.now }
+{
+    match x {
+        Small::Nil => x,
+        Small::Next(_,_,t) => t,
+    }
+}
+
+fn reduce_word(x: u64) -> u64
+    ensures { result ≡ x % 65537 }
+{
+    if x < 65537 { x } else { x % 65537 }
+}
+
+fn mod_product(x: (u64,u64), y: (u64,u64)) -> (u64,u64)
+    ensures { result ≡ specs.product (rank.small x) (rank.small y) }
+    ensures { (result.0 ≤ 8589934592) × (result.1 ≤ 8589934592) }
+{
+    let (a,b) = (reduce_word(x.0),reduce_word(x.1));
+    let (c,d) = (reduce_word(y.0),reduce_word(y.1));
+    (a*c + b*d, a*d + b*c)
+}
+
+// Reuse each residue row across pivots. Only the leading entry is retired.
+fn mod_cross(a: (u64,u64), b: (u64,u64), x: &mut Small, y: &Small)
+    ensures { x.new ≡ rank.combine a b x.old y.now }
+{
+    match x {
+        Small::Nil => {}
+        Small::Next(p,n,t) => {
+            let u = mod_product(a, (*p,*n));
+            let v = mod_product(b, mod_head(y));
+            *p = (u.0 + v.1) % 65537;
+            *n = (u.1 + v.0) % 65537;
+            mod_cross(a,b,t,mod_tail(y));
+        }
+    }
+}
+
+fn mod_step(p: &Small, m: Residues) -> Residues
+    ensures { result ≡ rank.step p.now m }
+{
+    match m {
+        Residues::Empty => Residues::Empty,
+        Residues::More(r,t) => {
+            let v = match r {
+                Small::Nil => Small::Nil,
+                Small::Next(u,n,z) => {
+                    let mut tail = Box::into_inner(z);
+                    mod_cross(mod_head(p),(u,n),&mut tail,mod_tail(p));
+                    tail
+                }
+            };
+            Residues::More(v,Box::new(mod_step(p,Box::into_inner(t))))
+        }
+    }
+}
+
+fn mod_pivots(fuel: &Input, m: Residues) -> bool
+    ensures { result ≡ rank.pivots (sq.len fuel.now) m }
+{
+    match fuel {
+        Input::Empty => true,
+        Input::More(_,_,f) => match m {
+            Residues::Empty => false,
+            Residues::More(p,t) => {
+                let (u,v) = mod_head(&p);
+                u != v && mod_pivots(f, mod_step(&p,Box::into_inner(t)))
+            }
+        },
+    }
+}
+
+fn passes(strong: bool, budget: u128, a: &Words, b: u64, i: u64, x: &Small) -> Option<()>
+    ensures { result ≡ Some tt → fast.row strong budget i a.now b x.now }
+{
+    let (p, n, m, c) = accumulate(a, x)?;
+    let d = fixed(diagonal(a, i))? as u128;
+    if i == 0 && d >= 4503599627370495 && d <= 4503599627370496 { return None; }
+    if strong && m.checked_add(2)? >= d + d { return None; }
+    let (u, v) = parts_fast(b)?;
+    let l = p.checked_add(v as u128 * 4503599627370496)?;
+    let r = n.checked_add(u as u128 * 4503599627370496)?;
+    let gap = if l < r { r - l } else { l - r };
+    // The last grid unit covers truncation of the right-hand side.
+    if gap.checked_add(c)?.checked_add(4503599627370496)? > budget { return None; }
+    Some(())
+}
+
+fn certify(strong: bool, budget: u128, m: &Input, x: &Small, tail_x: &Small, i: u64) -> bool
+    ensures { result ≡ true → (sq.len m.now ≡ sq.len tail_x.now) × fast.check strong budget i m.now x.now }
+{
+    match (m,tail_x) {
+        (Input::Empty, Small::Nil) => true,
+        (Input::More(a,b,t), Small::Next(_,_,y)) => {
+            if i == 18446744073709551615 { return false; }
+            match passes(strong, budget, a, *b, i, x) {
+                None => false,
+                Some(()) => certify(strong, budget, t, x, y, i+1),
+            }
+        }
+        _ => false,
+    }
+}
+
+fn accepted(strong: bool, m: &Input, e: u64, x: &Small) -> bool
+    ensures { result ≡ true → fast.accepted strong m.now e x.now }
+{
+    let budget = if field(e) >= 983 { 18446744073709551616u128 }
+        else if field(e) >= 982 { 9223372036854775808u128 }
+        else if field(e) >= 979 { 1152921504606846976u128 }
+        else { 72057594037927936u128 };
+    match m {
+        Input::Empty => false,
+        Input::More(_,_,_) => e < 9223372036854775808 && field(e) >= 975 &&
+            field(e) < 2047 && certify(strong, budget, m, x, x, 0) &&
+            (strong || mod_pivots(m, mod_table(m))),
+    }
+}
+
+// An inexpensive proposal. The proof only needs safety and termination
+// here, since the certificate is checked on the original input.
+// Each augmented row has n coefficients followed by its right-hand side.
+// Check the layout before allocation and the full span before indexing.
+fn finite_width(a: &Words) -> Option<usize>
+    ensures { (n : ℕ) → result ≡ Some n → (sq.len a.now ≡ n) × (el.finite a.now ≡ true) }
+{
+    match a {
+        Words::Empty => Some(0),
+        Words::More(w,t) => {
+            if field(*w) >= 2047 { return None; }
+            finite_width(t)?.checked_add(1)
+        }
+    }
+}
+
+fn checked_height(m: &Input, n: usize) -> Option<usize>
+    ensures { (h : ℕ) → result ≡ Some h → (sq.len m.now ≡ h) × (el.well n m.now ≡ true) }
+{
+    match m {
+        Input::Empty => Some(0),
+        Input::More(a,b,t) => {
+            if field(*b) >= 2047 || finite_width(a)? != n { return None; }
+            checked_height(t,n)?.checked_add(1)
+        }
+    }
+}
+
+fn layout(w: &Input) -> Option<(usize,usize)>
+    ensures { (s : ℕ × ℕ) → result ≡ Some s → (0 < sq.len w.now) × (el.well (sq.len w.now) w.now ≡ true) }
+{
+    match w {
+        Input::Empty => None,
+        Input::More(row,b,t) => {
+            let n = finite_width(row)?;
+            if n == 0 || field(*b) >= 2047 || checked_height(t,n)? != n-1 { return None; }
+            let size = n.checked_mul(n.checked_add(1)?)?;
+            // Even the larger Q80 array must fit a single addressable allocation.
+            if size > (isize::MAX as usize) / 16 { return None; }
+            Some((n,size))
+        }
+    }
+}
+
+fn offset(i: usize, n: usize, size: usize) -> Option<usize>
+    ensures { (k : ℕ) → result ≡ Some k → k + n < size }
+{
+    let k = i.checked_mul(n.checked_add(1)?)?;
+    if k.checked_add(n)? >= size { return None; }
+    Some(k)
+}
+
+fn fill_row(w: &Words, a: &mut [MaybeNan<f64>], j: usize) -> Option<usize> {
+    match w {
+        Words::Empty => Some(j),
+        Words::More(b, t) => {
+            if j >= a.len() || field(*b) >= 1033 { return None; }
+            a[j] = MaybeNan::new(f64::from_bits(*b));
+            fill_row(t,a,j+1)
+        }
+    }
+}
+
+fn fill_table(m: &Input, a: &mut [MaybeNan<f64>], i: usize, n: usize) -> Option<()> {
+    match m {
+        Input::Empty => if i == n { Some(()) } else { None },
+        Input::More(row,b,t) => {
+            if i >= n || field(*b) >= 1033 { return None; }
+            let start = offset(i,n,a.len())?;
+            let end = fill_row(row,a,start)?;
+            if end >= a.len() || end != start+n { return None; }
+            a[end] = MaybeNan::new(f64::from_bits(*b));
+            fill_table(t,a,i+1,n)
+        }
+    }
+}
+
+// Keep the exact-copy behavior when the supplied RHS is already a
+// solution. A modular collision only sends us to the exact routine.
+fn rhs_product(a: &Words, m: &Input) -> (u64, u64)
+    ensures { (result.0 < 65537) × (result.1 < 65537) }
+{
+    match (a, m) {
+        (Words::More(w,t), Input::More(_,b,rs)) => {
+            let (p,n) = mod_product(residue(*w), residue(*b));
+            let (s,t) = rhs_product(t,rs);
+            ((p+s) % 65537, (n+t) % 65537)
+        }
+        _ => (0,0),
+    }
+}
+
+fn differs(rows: &Input, m: &Input) -> bool {
+    match rows {
+        Input::Empty => false,
+        Input::More(a,b,t) => {
+            let (p,n) = rhs_product(a,m);
+            // Coefficients and RHS use units of 2^-1074.
+            // 2^1074 mod 65537 = 65533.
+            let (u,v) = mod_product(residue(*b), (65533,0));
+            (p+v) % 65537 != (n+u) % 65537 || differs(t,m)
+        }
+    }
+}
+
+fn propose(m: &Input) -> Option<Small> {
+    let (n,size) = layout(m)?;
+    if !differs(m,m) { return None; }
+    let mut a = Vec::new();
+    a.try_reserve_exact(size).ok()?;
+    a.resize_with_copies(size,MaybeNan::new(0.0));
+    fill_table(m,a.as_mut_slice(),0,n)?;
+    let mut perm = vec![0usize; n];
+    let mut work = vec![MaybeNan::new(0.0); n];
+    let v = work.as_mut_slice();
+    if v.len() != n { return None; }
+    factors(a.as_mut_slice(),perm.as_mut_slice(),n)?;
+    for i in 0..n {
+        let k = offset(perm[i],n,a.len())?;
+        v[i] = a[k+n];
+    }
+    correction(a.as_slice(),perm.as_slice(),v,n)?;
+    let mut result = Small::Nil;
+    for k in 0..n {
+        let y = v[n-1-k];
+        if !(y.abs() < 2048.0) { return None; }
+        let x: i64 = (y * 4503599627370496.0).cast();
+        result = if x < 0 {
+            Small::Next(0, x.unsigned_abs(), Box::new(result))
+        } else {
+            Small::Next(x as u64, 0, Box::new(result))
+        };
+    }
+    Some(result)
+}
+
+// The only exit for a fast result. This contract includes both uniqueness
+// and the requested bound on the original (untruncated) binary64 data.
+fn release(strong: bool, m: &Input, e: u64, x: Small) -> Solution
+    requires { fast.accepted strong m.now e x }
+    ensures { sq.Final m.now e result }
+{
+    Solution::Solved(wide(52), expand(x))
+}
+
+fn fallback(w: &Input, e: u64) -> Solution
+    ensures { sq.Final w.now e result }
+{
+    run_square(w, e)
+}
+
+/// The fixed-point path is optional. Its workspace and precision limits
+/// never restrict the caller or the arbitrary-precision fallback.
+#[total]
+pub fn solve_square(w: &Input, e: u64) -> Solution
+    ensures { sq.Final w.now e result }
+{
+    if e < 9223372036854775808 && field(e) >= 975 && field(e) < 2047 {
+        if let Some(x) = propose(w) {
+            if accepted(true, w, e, &x) { return release(true, w, e, x); }
+            if accepted(false, w, e, &x) { return release(false, w, e, x); }
+        }
+    }
+    if e < 9223372036854775808 && field(e) >= 945 && field(e) < 2047 {
+        if let Some(x) = refine(w) {
+            if audit(w,&shifted(unpack(e).0,1074),&x) { return deliver(w,e,materialize(x)); }
+        }
+    }
+    fallback(w, e)
+}
+
+
+ghost { use FV.Solver.Relative as dual };
+ghost { use FV.Solver.RelativeRun as rel };
+
+// Exact limits in units of 2^-2148, even for a product of subnormals.
+fn rhs_peak(m: &Input) -> Nat
+    ensures { result ≡ rel.peak m.now }
+{
+    match m {
+        Input::Empty => Nat::Zero,
+        Input::More(_, b, tail) => {
+            let u = magnitude(*b);
+            let v = rhs_peak(tail);
+            if less(&u, &v) { v } else { u }
+        }
+    }
+}
+
+// Exact matrix infinity norm, in the same units as rhs_peak.
+fn row_total(xs: &Words) -> Nat
+    ensures { result ≡ rel.row_total xs.now }
+{
+    match xs {
+        Words::Empty => Nat::Zero,
+        Words::More(w, tail) => plus(&magnitude(*w), &row_total(tail), 0),
+    }
+}
+
+fn matrix_peak(w: &Input) -> Nat
+    ensures { result ≡ rel.matrix w.now }
+{
+    match w {
+        Input::Empty => Nat::Zero,
+        Input::More(row, _, tail) => {
+            let u = match high_total(row) {
+                Some(v) => shifted(from128(v),994),
+                None => row_total(row),
+            };
+            let v = matrix_peak(tail);
+            if less(&u, &v) { v } else { u }
+        }
+    }
+}
+
+fn input_scale(w: &Input) -> Nat
+    ensures { result ≡ rel.input_scale w.now }
+{
+    let b = rhs_peak(w);
+    if zero(&b) { return Nat::Zero; }
+    plus(&matrix_peak(w), &b, 0)
+}
+
+fn joint_limit(m: &Input, a: u64, r: u64) -> Nat
+    ensures { result ≡ rel.cap m.now a r }
+{
+    let u = shifted(unpack(a).0, 1074);
+    let v = times(&unpack(r).0, &input_scale(m));
+    if less(&u, &v) { u } else { v }
+}
+
+fn finish_relative(m: &Table, e: &Nat, d: Signed, x: Digits) -> Solution
+    ensures { rel.finish m.now e.now (d,x) result }
+{
+    if vanishes(&d) { return Solution::Singular; }
+    let b = rhsvec(m);
+    if copy_ok(&d, &x, &b) { return Solution::Solved(wide(1074), b); }
+    if zero(e) { return Solution::Inconclusive; }
+    let (k, p) = scale(&shifted(budget(m), 1074), e);
+    let digits = rounded(&d, &k, &p, x);
+    Solution::Solved(k, digits)
+}
+
+fn valid_request(w: &Input, e: u64) -> bool
+    ensures { result ≡ el.allow w.now e }
+{
+    let n = dimension(w);
+    !zero(&n) && field(e) < 2047 && zero(&unpack(e).1) && well(&n, w)
+}
+
+fn run_relative(w: &Input, a: u64, r: u64) -> Solution
+    ensures { rel.runs w.now a r result }
+{
+    if !valid_request(w, a) || !valid_request(w, r) { return Solution::Invalid; }
+    let m = rows(w);
+    let (d, x) = gauss(w, prepare(rows(w)));
+    finish_relative(&m, &joint_limit(w, a, r), d, x)
+}
+
+
+// The high-precision path can propose any 96-place dyadic vector.
+// Only this check on the original binary64 equations may release it.
+ghost { use FV.Solver.Refine as refn };
+ghost { use FV.Solver.Gaussian as ga };
+
+// Proposal arithmetic may lose precision. Integer overflow and unsuitable
+// pivots can decline a proposal. Only the exact audit can approve it.
+fn high_word(w: u64) -> Option<i128> {
+    let e = field(w);
+    if e == 0 && w % 4503599627370496 == 0 { return Some(0); }
+    if e < 995 || e > 1054 { return None; }
+    let m = w % 4503599627370496 + 4503599627370496;
+    let v = (m as i128).checked_mul(1i128 << ((e-995) as u32))?;
+    if w >= 9223372036854775808 { Some(0i128.checked_sub(v)?) } else { Some(v) }
+}
+
+fn high_row(w: &Words, a: &mut [i128], j: usize) -> Option<usize> {
+    match w {
+        Words::Empty => Some(j),
+        Words::More(b,t) => {
+            if j >= a.len() { return None; }
+            a[j] = high_word(*b)?;
+            high_row(t,a,j+1)
+        }
+    }
+}
+
+fn high_table(m: &Input, a: &mut [i128], i: usize, n: usize) -> Option<()> {
+    match m {
+        Input::Empty => if i == n { Some(()) } else { None },
+        Input::More(row,b,t) => {
+            if i >= n { return None; }
+            let start = offset(i,n,a.len())?;
+            let end = high_row(row,a,start)?;
+            if end >= a.len() || end != start+n { return None; }
+            a[end] = high_word(*b)?;
+            high_table(t,a,i+1,n)
+        }
+    }
+}
+
+// Keep the rows in place. Only their permutation changes at a pivot.
+fn factors(a: &mut [MaybeNan<f64>], perm: &mut [usize], n: usize) -> Option<()> {
+    if n > perm.len() { return None; }
+    for i in 0..n { perm[i] = i; }
+    for k in 0..n {
+        let mut best = k;
+        let mut biggest = MaybeNan::new(0.0);
+        for i in k..n {
+            let r = offset(perm[i],n,a.len())?;
+            let t = a[r+k].abs();
+            if t > biggest { best = i; biggest = t; }
+        }
+        if best >= n { return None; }
+        let idx = perm[k];
+        perm[k] = perm[best];
+        perm[best] = idx;
+        let p = offset(perm[k],n,a.len())?;
+        let pivot = a[p+k];
+        if !(pivot.abs() > 0.0) { return None; }
+        for i in k+1..n {
+            let r = offset(perm[i],n,a.len())?;
+            let f = a[r+k] / pivot;
+            a[r+k] = f;
+            for j in k+1..n {
+                a[r+j] = a[r+j] - a[p+j] * f;
+            }
+        }
+    }
+    Some(())
+}
+
+fn correction(a: &[MaybeNan<f64>], perm: &[usize], v: &mut [MaybeNan<f64>], n: usize) -> Option<()> {
+    if n > v.len() || n > perm.len() { return None; }
+    for i in 0..n {
+        let r = offset(perm[i],n,a.len())?;
+        let mut t = v[i];
+        for j in 0..i { t = t - a[r+j] * v[j]; }
+        v[i] = t;
+    }
+    for k in 0..n {
+        let i = n-1-k;
+        let r = offset(perm[i],n,a.len())?;
+        let mut t = v[i];
+        for j in i+1..n { t = t - a[r+j] * v[j]; }
+        v[i] = t / a[r+i];
+    }
+    Some(())
+}
+
+// Multiply Q80 by Q96, keeping about 80 fractional bits. Splitting
+// both operands avoids a 256-bit temporary in the residual estimate.
+fn approx_term(a: i128, b: i128) -> Option<i128> {
+    let p = 1099511627776i128;
+    let q = 72057594037927936i128;
+    let h = a >> 40;
+    let l = a & (p-1);
+    let u = b >> 56;
+    let v = b & (q-1);
+    let x = h.checked_mul(u)?;
+    let y = h.checked_mul(v)? >> 56;
+    let z = l.checked_mul(u)? >> 40;
+    x.checked_add(y)?.checked_add(z)
+}
+
+fn from128(x: u128) -> Nat
+    ensures { result ≡ x }
+{
+    let top = wide((x / 18446744073709551616) as u64);
+    pack((x % 4294967296) as u32,pack(((x / 4294967296) % 4294967296) as u32,top))
+}
+
+fn refine(w: &Input) -> Option<Proposal>
+    ensures { (x : sq.Vec) → result ≡ Some x → (0 < sq.len w.now) × (el.well (sq.len w.now) w.now ≡ true) }
+{
+    let (n,size) = layout(w)?;
+    if !differs(w,w) { return None; }
+    let mut raw = Vec::new();
+    raw.try_reserve_exact(size).ok()?;
+    raw.resize_with_copies(size,0i128);
+    high_table(w,raw.as_mut_slice(),0,n)?;
+    let mut a = Vec::new();
+    a.try_reserve_exact(size).ok()?;
+    a.resize_with_copies(size,MaybeNan::new(0.0));
+    let mut perm = vec![0usize; n];
+    let mut work = vec![MaybeNan::new(0.0); n];
+    let v = work.as_mut_slice();
+    if v.len() != n { return None; }
+    let mut numbers = vec![0i128; n];
+    let x = numbers.as_mut_slice();
+    if x.len() != n { return None; }
+    let a = a.as_mut_slice();
+    if a.len() != size { return None; }
+    for j in 0..size {
+        let coeff: MaybeNan<f64> = raw[j].cast();
+        a[j] = coeff / 1208925819614629174706176.0;
+    }
+    factors(a,perm.as_mut_slice(),n)?;
+    // Solve directly in units of the output grid. The correction uses
+    // the same factors and the original, unpermuted Q80 coefficients.
+    for step in 0..2 {
+        for i in 0..n {
+            let r = offset(perm[i],n,raw.len())?;
+            let mut t = raw[r+n];
+            if step != 0 {
+                for j in 0..n {
+                    t = t.checked_sub(approx_term(raw[r+j],x[j])?)?;
+                }
+            }
+            let rhs: MaybeNan<f64> = t.cast();
+            v[i] = rhs * 65536.0;
+        }
+        correction(a,perm.as_slice(),v,n)?;
+        for j in 0..n {
+            if v[j].is_nan() { return None; }
+            x[j] = x[j].checked_add(v[j].cast())?;
+        }
+    }
+    let mut out = Proposal::End;
+    for k in 0..n {
+        let z = x[n-1-k];
+        let u = z.unsigned_abs();
+        out = if z < 0 { Proposal::Next(0,u,Box::new(out)) } else { Proposal::Next(u,0,Box::new(out)) };
+    }
+    Some(out)
+}
+
+// Evaluate each exact residual with three overlapping columns. For
+// inputs outside the exponent window the exact solver remains available.
+#[derive(Drop)]
+#[total]
+enum Proposal {
+    End,
+    Next(u128, u128, Box<Proposal>),
+}
+
+impl Model for Proposal {
+    ghost Value = { sq.Vec };
+    ghost End = { sq.end };
+    ghost Next = { λ p n t. sq.link (p,n) t };
+}
+
+fn materialize(x: Proposal) -> Digits
+    ensures { result ≡ x }
+{
+    match x {
+        Proposal::End => Digits::Empty,
+        Proposal::Next(p,n,t) => Digits::More(Signed(from128(p),from128(n)),
+            Box::new(materialize(Box::into_inner(t)))),
+    }
+}
+
+#[derive(Drop)]
+#[total]
+struct Columns(u128, u128, u128);
+
+impl Model for Columns {
+    ghost Value = { ℕ };
+    ghost Columns = { λ a b c. (a + 72057594037927936 * (b + 72057594037927936 * c)) * (2 ^ 994) };
+}
+
+fn feed(s: Columns, a: u128, b: u128) -> Option<Columns>
+    ensures { (v : ℕ) → result ≡ Some v → v ≡ s + a * (2 ^ 994) * b }
+{
+    if a == 0 || b == 0 { return Some(s); }
+    let d = 72057594037927936u128;
+    let (p,q) = (a % d,a / d);
+    let (u,v) = (b % d,b / d);
+    let Columns(x,y,z) = s;
+    Some(Columns(x.checked_add(p*u)?,
+        y.checked_add(p.checked_mul(v)?)?.checked_add(q.checked_mul(u)?)?,
+        z.checked_add(q.checked_mul(v)?)?))
+}
+
+fn exact_word(w: u64) -> Option<(u128,u128)>
+    ensures { (a : specs.Z) → result ≡ Some a → specs.unpack w ≡ (a.0 * (2 ^ 994), a.1 * (2 ^ 994)) }
+{
+    let e = field(w);
+    let frac = w % 4503599627370496;
+    if e == 0 && frac == 0 { return Some((0,0)); }
+    if e < 995 || e > 1054 { return None; }
+    let x = ((frac + 4503599627370496) as u128).checked_mul(1u128 << ((e-995) as u32))?;
+    if w >= 9223372036854775808 { Some((0,x)) } else { Some((x,0)) }
+}
+
+fn dot_columns(a: &Words, x: &Proposal, s: Columns, t: Columns) -> Option<(Columns,Columns)>
+    ensures { (r : specs.Z) → result ≡ Some r → r ≡ el.subdot (s,t) (el.cells a.now) x.now }
+{
+    match (a,x) {
+        (Words::Empty,Proposal::End) => Some((s,t)),
+        (Words::More(w,tail),Proposal::Next(p,n,v)) => {
+            let (u,b) = exact_word(*w)?;
+            let pos = feed(feed(s,u,*n)?,b,*p)?;
+            let neg = feed(feed(t,u,*p)?,b,*n)?;
+            dot_columns(tail,v,pos,neg)
+        }
+        _ => None,
+    }
+}
+
+fn collapse(s: Columns) -> Nat
+    ensures { s ≡ result * (2 ^ 994) }
+{
+    let Columns(x,y,z) = s;
+    let h = sum_owned(from128(y),shifted(from128(z),56));
+    sum_owned(from128(x),shifted(h,56))
+}
+
+fn eval_row(a: &Words, b: u64, x: &Proposal) -> Option<Signed>
+    ensures { (r : specs.Z) → result ≡ Some r → (r.0 * (2 ^ 994),r.1 * (2 ^ 994)) ≡ refn.err x.now (el.cells a.now,specs.unpack b) }
+{
+    let (p,n) = exact_word(b)?;
+    let u = feed(Columns(0,0,0),p,79228162514264337593543950336u128)?;
+    let v = feed(Columns(0,0,0),n,79228162514264337593543950336u128)?;
+    let (s,t) = dot_columns(a,x,u,v)?;
+    Some(Signed(collapse(s),collapse(t)))
+}
+
+// The exact row sums use 80 + 96 fractional bits, while the common
+// absolute/relative limit has 2148. Floor the budget once per solve.
+fn allowance(l: &Nat) -> Nat
+    ensures { result * (2 ^ 1972) ≤ l.now }
+{
+    divide(l,&shifted(wide(1),1972)).0
+}
+
+fn test_rows(w: &Input, l: &Nat, bound: &Nat, x: &Proposal, y: &Proposal) -> bool
+    requires { bound.now * (2 ^ 1972) ≤ l.now }
+    ensures { result ≡ true → (sq.len y.now ≡ sq.len w.now) × ga.All (refn.within l.now x.now) (el.rows w.now) }
+{
+    match (w,y) {
+        (Input::Empty,Proposal::End) => true,
+        (Input::More(a,b,t),Proposal::Next(_,_,v)) => {
+            match eval_row(a,*b,x) {
+                None => false,
+                Some(r) => !less(bound,&gap(&r)) && test_rows(t,l,bound,x,v),
+            }
+        }
+        _ => false,
+    }
+}
+
+// Use the exact coefficient sum to certify strict diagonal dominance.
+// Failure is inconclusive and leaves modular rank available.
+fn high_mag(w: u64) -> Option<u128>
+    ensures { (v : ℕ) → result ≡ Some v → specs.mag w ≡ v * (2 ^ 994) }
+{
+    let (p,n) = exact_word(w)?;
+    p.checked_add(n)
+}
+
+fn high_total(a: &Words) -> Option<u128>
+    ensures { (v : ℕ) → result ≡ Some v → rel.row_total a.now ≡ v * (2 ^ 994) }
+{
+    match a {
+        Words::Empty => Some(0),
+        Words::More(w,t) => high_mag(*w)?.checked_add(high_total(t)?),
+    }
+}
+
+fn dominant96(w: &Input, i: u64) -> bool
+    ensures { result ≡ true → refn.diagonal w.now i }
+{
+    match w {
+        Input::Empty => true,
+        Input::More(a,_,t) => {
+            if i == 18446744073709551615 { return false; }
+            match (high_total(a),high_mag(diagonal(a,i))) {
+                (Some(sum),Some(d)) => sum / 2 < d && dominant96(t,i+1),
+                _ => false,
+            }
+        }
+    }
+}
+
+fn audit(w: &Input, l: &Nat, x: &Proposal) -> bool
+    ensures { result ≡ true → refn.checked w.now l.now x.now }
+{
+    match w {
+        Input::Empty => false,
+        Input::More(a,_,_) => match a {
+            Words::Empty => false,
+            Words::More(u,_) => {
+                let v = unpack(*u);
+                !equal(&v.0, &plus(&v.1,&shifted(wide(1),1074),0)) &&
+                    test_rows(w,l,&allowance(l),x,x) && (dominant96(w,0) || mod_pivots(w,mod_table(w)))
+            }
+        }
+    }
+}
+
+fn deliver(w: &Input, e: u64, x: Digits) -> Solution
+    requires { el.allow w.now e ≡ true }
+    requires { refn.checked w.now (refn.limit e) x }
+    ensures { sq.Final w.now e result }
+{
+    Solution::Solved(wide(96),x)
+}
+
+fn deliver_both(w: &Input, a: u64, r: u64, x: Digits) -> Solution
+    requires { el.allow w.now a ≡ true }
+    requires { el.allow w.now r ≡ true }
+    requires { refn.checked w.now (rel.cap w.now a r) x }
+    ensures { dual.Final w.now a r result }
+{
+    Solution::Solved(wide(96),x)
+}
+
+fn exact_relative(w: &Input, a: u64, r: u64) -> Solution
+    ensures { dual.Final w.now a r result }
+{
+    run_relative(w, a, r)
+}
+
+// The product of two 53-bit significands fits exactly in u128.
+// A carry into bit 105 can certify one additional exponent step.
+fn large_rhs(w: &Input, r: u64, t: u64) -> bool
+    requires { t < 2047 }
+    ensures { result ≡ true → rel.large w.now r t }
+{
+    match w {
+        Input::Empty => false,
+        Input::More(_, b, tail) => {
+            let j = field(*b);
+            let sum = j + field(r);
+            if j > 0 && sum >= t + 1023 { return true; }
+            if j > 0 && sum >= t + 1022 {
+                let u = r % 4503599627370496 + 4503599627370496;
+                let v = *b % 4503599627370496 + 4503599627370496;
+                if u as u128 * v as u128 >= 40564819207303340847894502572032u128 { return true; }
+            }
+            large_rhs(tail, r, t)
+        }
+    }
+}
+
+fn live_rhs(w: &Input) -> bool
+    ensures { result ≡ true → rel.live w.now }
+{
+    match w {
+        Input::Empty => false,
+        Input::More(_, b, tail) => field(*b) > 0 || live_rhs(tail),
+    }
+}
+
+fn big_row(xs: &Words, r: u64, t: u64) -> bool
+    requires { t < 2047 }
+    ensures { result ≡ true → rel.big_row xs.now r t }
+{
+    match xs {
+        Words::Empty => false,
+        Words::More(w, tail) => {
+            let j = field(*w);
+            (j > 0 && j + field(r) >= t + 1023) || big_row(tail, r, t)
+        }
+    }
+}
+
+fn big_matrix(w: &Input, r: u64, t: u64) -> bool
+    requires { t < 2047 }
+    ensures { result ≡ true → rel.big_matrix w.now r t }
+{
+    match w {
+        Input::Empty => false,
+        Input::More(row, _, tail) => big_row(row, r, t) || big_matrix(tail, r, t),
+    }
+}
+
+// A normal input with exponent field j has magnitude at least 2^(j-1023).
+// Use this one-sided test to avoid forming either large integer limit.
+fn eligible(w: &Input, a: u64, r: u64, t: u64, limit: &Nat) -> bool
+    requires { limit.now ≤ rel.cap w.now a r }
+    ensures { result ≡ true → rel.eligible w.now a r t }
+{
+    let j = field(t);
+    let b = field(r);
+    if t >= 9223372036854775808 || t % 4503599627370496 != 0 || j == 0 || j >= 2047 ||
+        a >= 9223372036854775808 || r >= 9223372036854775808 ||
+        field(a) < j || field(a) >= 2047 || b == 0 || b >= 2047 { return false; }
+    if !zero(limit) { return !less(limit, &shifted(unpack(t).0, 1074)); }
+    large_rhs(w, r, j) || (live_rhs(w) && big_matrix(w, r, j))
+}
+
+fn release_relative(strong: bool, w: &Input, a: u64, r: u64, t: u64, x: Small) -> Solution
+    requires { rel.ready strong w.now a r t x }
+    ensures { dual.Final w.now a r result }
+{
+    Solution::Solved(wide(52), expand(x))
+}
+
+fn try_grid(w: &Input, a: u64, r: u64, limit: &Nat, x: &Small) -> Option<(bool, u64)>
+    requires { limit.now ≤ rel.cap w.now a r }
+    ensures { (o : Bool × ℕ) → result ≡ Some o → rel.ready o.0 w.now a r o.1 x.now }
+{
+    // Binary64 encodings of the certified residual thresholds.
+    let loose = 4427038433705197568u64; // 2^-40
+    let half = 4422534834077827072u64;  // 2^-41
+    let mid = 4409024035195715584u64;   // 2^-44
+    let tight = 4391009636686233600u64; // 2^-48
+    let t = if eligible(w, a, r, loose, limit) { loose }
+        else if eligible(w, a, r, half, limit) { half }
+        else if eligible(w, a, r, mid, limit) { mid }
+        else if eligible(w, a, r, tight, limit) { tight }
+        else { return None; };
+    if accepted(true, w, t, x) { return Some((true, t)); }
+    if accepted(false, w, t, x) { return Some((false, t)); }
+    None
+}
+
+/// Enforce the absolute and input-scaled bounds, with exact homogeneous answers.
+#[total]
+pub fn solve_square_relative(w: &Input, a: u64, r: u64) -> Solution
+    ensures { dual.Final w.now a r result }
+{
+    if a < 9223372036854775808 && field(a) >= 975 && field(a) < 2047 &&
+        r < 9223372036854775808 && field(r) > 0 && field(r) < 2047 {
+        if let Some(x) = propose(w) {
+            // Try single-entry bounds before constructing multiword norms.
+            let zero_limit = wide(0);
+            if let Some((strong, t)) = try_grid(w, a, r, &zero_limit, &x) {
+                return release_relative(strong, w, a, r, t, x);
+            }
+            let limit = joint_limit(w, a, r);
+            if !zero(&limit) {
+                if let Some((strong, t)) = try_grid(w, a, r, &limit, &x) {
+                    return release_relative(strong, w, a, r, t, x);
+                }
+            }
+        }
+    }
+    if a < 9223372036854775808 && field(a) >= 945 && field(a) < 2047 &&
+        r < 9223372036854775808 && field(r) > 0 && field(r) < 2047 {
+        if let Some(x) = refine(w) {
+            if audit(w,&joint_limit(w,a,r),&x) { return deliver_both(w,a,r,materialize(x)); }
+        }
+    }
+    exact_relative(w, a, r)
+}

@@ -1,0 +1,78 @@
+-- Exact 2x2 elimination, with a constructive witness on each branch.
+from FV.Solver.Model use System, Vector, Unique, Singular, Exact, coefficients, rhs, apply
+from FV.Solver.Tolerance use i, j, both, indices
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌
+from native.Bool use eqb
+from native.Fin use Fin
+from native.Rat use ℚ_discrete
+from reals.Rational.Rat use ℚ, inv, neg, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌
+from reals.Rational.RatLaws use mul-inv
+from reals.Rational.RatFacts use zero-lt-one
+from std.Bool use cond
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use sym, ◌∙◌, ◌≡◌
+
+abbrev pub vec : ℚ → ℚ → Vector 2
+vec x y k = cond (eqb k.val 0) x y
+
+abbrev pub det : System 2 → ℚ
+det s = let a = coefficients s in a i i * a j j - a i j * a j i
+
+abbrev pub root : System 2 → Vector 2
+root s =
+    let a = coefficients s in
+    let b = rhs s in
+    let t = inv (det s) in
+    vec ((b i * a j j - a i j * b j) * t) ((a i i * b j - b i * a j i) * t)
+
+pub row : (s : System 2) (x : Vector 2) (k : Fin 2) →
+    apply (coefficients s) x k ≡ coefficients s k i * x i + coefficients s k j * x j
+row s x k = rw (indices.0, indices.1) (lin tt (reify atom) unfold follows in tt)
+
+pub cramer : (s : System 2) → det s ≢ 𝟘 →
+    Exact s (root s) × ((x : Vector 2) → Exact s x → (k : Fin 2) → x k ≡ root s k)
+cramer s nz =
+    let a = coefficients s in
+    let b = rhs s in
+    let cancel = mul-inv (det s) nz in
+    let exact : Exact s (root s) =
+          both _ (row s (root s) i ∙ lin (multiple (b i) cancel) (reify atom) unfold follows in tt)
+                 (row s (root s) j ∙ lin (multiple (b j) cancel) (reify atom) unfold follows in tt) in
+    (exact, λ x h.
+      let l = sym (row s x i) ∙ h i in
+      let r = sym (row s x j) ∙ h j in
+      let t = inv (det s) in
+      both (λ k. x k ≡ root s k)
+        (lin (multiple (x i) cancel & multiple (a j j * t) l & multiple (a i j * t) r)
+          (reify atom) unfold follows in tt)
+        (lin (multiple (x j) cancel & multiple (a i i * t) r & multiple (a j i * t) l)
+          (reify atom) unfold follows in tt))
+
+pub incompatible : (s : System 2) → Singular s → ¬ (Unique s)
+incompatible s (z, null, (k, nonzero)) (x, exact, only) =
+    let y : Vector 2 = λ l. x l + z l in
+    let also : Exact s y = λ l.
+          row s y l ∙ lin ((sym (row s x l) ∙ exact l) & (sym (row s z l) ∙ null l))
+                     (reify atom) unfold follows in tt in
+    nonzero (lin (only y also k) (reify atom) unfold follows in tt)
+
+witness : (x y : ℚ) → ((k : Fin 2) × (vec x y k ≢ 𝟘)) ⊎ ((x ≡ 𝟘) × (y ≡ 𝟘))
+witness x y = elim (ℚ_discrete x 𝟘) [
+    no ne ↦ inl (i, ne)
+  | yes ex ↦ elim (ℚ_discrete y 𝟘) [ no ne ↦ inl (j, ne) | yes ey ↦ inr (ex, ey) ] ]
+
+pub nullspace : (s : System 2) → det s ≡ 𝟘 → Singular s
+nullspace s e =
+    let a = coefficients s in
+    let v = vec (a i j) (neg (a i i)) in
+    let w = vec (a j j) (neg (a j i)) in
+    elim (witness (a i j) (neg (a i i))) [
+      inl nz ↦ (v, both _ (row s v i ∙ lin tt (reify atom) unfold follows in tt)
+                          (row s v j ∙ lin e (reify atom) unfold follows in tt), nz)
+    | inr h ↦ elim (witness (a j j) (neg (a j i))) [
+        inl nz ↦ (w, both _ (row s w i ∙ lin e (reify atom) unfold follows in tt)
+                            (row s w j ∙ lin tt (reify atom) unfold follows in tt), nz)
+      | inr g ↦ (vec 𝟙 𝟘, both _
+          (row s (vec 𝟙 𝟘) i ∙ lin h.1 (reify atom) unfold follows in tt)
+          (row s (vec 𝟙 𝟘) j ∙ lin g.1 (reify atom) unfold follows in tt),
+          (i, λ bad. zero-lt-one (lin bad (reify atom) unfold follows in tt))) ] ]

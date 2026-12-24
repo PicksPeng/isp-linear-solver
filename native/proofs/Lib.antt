@@ -1,0 +1,96 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+use Rattle.exact.crate.needs as needs
+use FV.Solver.Refine as Refine
+
+from FV.Solver.Native use final_result
+from FV.Solver.SquareProof use verified
+from FV.Solver.FastProof use certified
+from native.Nat use mod-eq_of_lt, one-mul, pow-le-pow_right, pow-add, mul-add-div_right, mul-add-mod_self_right, div-eq_of_lt, add-zero
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+from Prim.Native.Nat use ◌-◌, ◌+◌, ◌^◌, ◌≤◌
+from FV.Solver.RelativeProof use verified as dual_verified
+from FV.Solver.RelativeFast use fast
+
+pub shifted-returns-then-n-ge32 {𝓁} : needs.shifted-returns-then-n-ge32-goal {𝓁}
+shifted-returns-then-n-ge32 known =
+    let n = known.args.n in
+    let eq : n ≡ (n - 32) + 32 = omega (known.if-n-ge32.is) in
+    let pw = ap (λ i. 2 ^ i) eq ∙ pow-add 2 (n - 32) 32 in
+    rw (known.pack.ensures.value, known.shifted.ensures.value, pw) grind_qf
+
+pub shifted-returns {𝓁} : needs.shifted-returns-goal {𝓁}
+shifted-returns known =
+    let lt : known.args.n ≤ 31 = omega (known.if-n-ge32.is) in
+    let h = pow-le-pow_right {n = 2} omega lt in
+    rw (known.times_word.ensures.value, one-mul, mod-eq_of_lt (omega only (h))) grind_qf
+
+pub scale-returns-then-not-less {𝓁} : needs.scale-returns-then-not-less-goal {𝓁}
+scale-returns-then-not-less known =
+    let p = pow-add 2 known.scale-k.result.0 32 in
+    rw known.pack-then-not-less.ensures.value grind_qf
+
+pub qr-returns {𝓁} : needs.qr-returns-goal {𝓁}
+qr-returns known =
+    let q = known.divide.result.0 in
+    let r = known.divide.result.1 in
+    let d = known.args.d.now in
+    let h = known.divide.ensures.value in
+    rw h.0 (sym (mul-add-div_right known.requires q r ∙ rw (div-eq_of_lt h.1) (add-zero q)),
+            sym (mul-add-mod_self_right q d r ∙ mod-eq_of_lt h.1))
+
+pub solve-returns {𝓁} : needs.solve-returns-goal {𝓁}
+solve-returns known =
+    let w = known.args in
+    final_result w.a w.b w.c w.d w.u w.v w.e known.machine.result known.finish.result
+        known.machine.ensures.value known.finish.ensures.value
+
+pub fallback-returns {𝓁} : needs.fallback-returns-goal {𝓁}
+fallback-returns known =
+    verified known.args.w.now known.args.e known.run_square.result known.run_square.ensures.value
+
+pub power-returns {𝓁} : needs.power-returns-goal {𝓁}
+power-returns known =
+    let h = pow-le-pow_right {n = 2} omega known.requires in
+    rw one-mul (mod-eq_of_lt (omega only (h)))
+
+pub release-returns {𝓁} : needs.release-returns-goal {𝓁}
+release-returns known =
+    let a = known.args in
+    rw (known.wide.ensures.value, known.expand.ensures.value)
+       (certified a.strong a.m.now a.e a.x known.requires)
+
+
+pub exact_relative-returns {𝓁} : needs.exact_relative-returns-goal {𝓁}
+exact_relative-returns known =
+    let a = known.args in
+    dual_verified a.w.now a.a a.r known.run_relative.result known.run_relative.ensures.value
+
+pub release_relative-returns {𝓁} : needs.release_relative-returns-goal {𝓁}
+release_relative-returns known =
+    let a = known.args in
+    rw (known.wide.ensures.value, known.expand.ensures.value)
+       (fast a.strong a.w.now a.a a.r a.t a.x known.requires)
+
+
+pub deliver-returns {𝓁} : needs.deliver-returns-goal {𝓁}
+deliver-returns known =
+    let a = known.args in
+    rw known.wide.ensures.value (Refine.absolute a.w.now a.e a.x known.requires.unnamed-1 known.requires.unnamed-2)
+
+pub deliver_both-returns {𝓁} : needs.deliver_both-returns-goal {𝓁}
+deliver_both-returns known =
+    let a = known.args in
+    rw known.wide.ensures.value (Refine.relative a.w.now a.a a.r a.x known.requires.unnamed-1 known.requires.unnamed-2 known.requires.unnamed-3)
+
+pub exact_word-returns {𝓁} : needs.exact_word-returns-goal {𝓁}
+exact_word-returns known =
+    let e = known.field-e.result in
+    let h : e - 1 ≡ (e - 995) + 994 = omega (known.if-e-lt995.is) in
+    let p = ap (λ i. 2 ^ i) h ∙ pow-add 2 (e - 995) 994 in
+    let l : e - 995 ≤ 59 = omega (known.if-e-gt1054.is) in
+    let u = pow-le-pow_right {n = 2} omega l in
+    grind_qf
+
+

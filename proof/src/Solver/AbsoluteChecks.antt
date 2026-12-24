@@ -1,0 +1,127 @@
+-- Review 0.2. Check actual acceptance boundaries and the coverage conflict.
+use FV.Solver.Absolute as A
+from FV.Solver.Model use
+    Answer, Finite, SmallSystem, System, Unique, Valid, residual, apply, coefficients, rhs, values
+from FV.Solver.Questions use one, pair, two_rows, z
+from FV.Solver.Tolerance use both, exact, i, indices, j, loose, sample, valid
+from RattleFloats.Ieee use Float, binary64, fin, fits, inf, canonical_nan
+from RattleFloats.Proofs.ErrorFree use Good
+from RattleFloats.Proofs.RoundRat use round_rat_near
+from RattleFloats.Rounds use bit, round_rat
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple
+from RattleFloats.Value use val
+from RattleIntegers.Integer use negsuc, pos
+from reals.Rational.Rat use abs, computes, nat, 𝟙, ◌*◌, ◌-◌, ◌//◌, ◌≤◌
+from reals.Rational.RatLaws use ≤_trans, ℚ_algebra
+from reals.Solver.Order use ≤-max_left, ≤-abs, neg-≤-abs
+from std.Bool use false, true
+from std.Logic use inl
+from std.Path use subst, sym, ◌≡◌
+
+abbrev pub limit : Float
+limit = fin false 1 (negsuc 55)
+
+mod _ where
+  unfolding val fits computes
+
+  pub boundary : A.Meets (fin false 1 (negsuc 44)) sample loose
+  boundary = (((tt, tt), tt), valid, both _ (tt, tt) (tt, tt), rw (indices.0, indices.1) tt)
+
+  pub tighter : ¬ (A.Meets (fin false 1 (negsuc 45)) sample loose)
+  tighter h = rw (indices.0, indices.1) at h.3
+
+  pub exact_zero : A.Meets z sample exact
+  exact_zero = (((tt, tt), tt), valid, both _ (tt, tt) (tt, tt), rw (indices.0, indices.1) tt)
+
+  pub bad : (¬ (A.Allowed (fin true 1 (pos 0)))) × (¬ (A.Allowed (inf false)))
+      × (¬ (A.Allowed canonical_nan))
+  bad = ((λ h. h.1), (λ h. h.0.0), (λ h. h.0.0))
+
+  pub admissible : A.Allowed limit
+  admissible = ((tt, tt), tt)
+
+-- Even a positive tolerance may be unattainable. If |3x-1| ≤ 2^-56,
+-- 1/3 lies inside the interval that must round to x.
+near : (x : Float) → Good x → abs (nat 3 * val x - 𝟙) ≤ bit 56 →
+    round_rat binary64 (1 // 3) ≡ x
+near x good h =
+    let upper = ≤_trans _ _ _ (≤-abs ℚ_algebra _) h in
+    let lower = ≤_trans _ _ _ (neg-≤-abs ℚ_algebra _) h in
+    round_rat_near binary64 x good.1 (lin lower (reify atom) unfold follows in tt) (1 // 3)
+      (lin upper (reify atom) unfold follows in tt) (lin lower (reify atom) unfold follows in tt)
+
+pub impossible : (x : Float) → Good x → ¬ (abs (nat 3 * val x - 𝟙) ≤ bit 56)
+unfolding val computes round_rat
+impossible x good h = subst (λ y. abs (nat 3 * val y - 𝟙) ≤ bit 56) (sym (near x good h)) h
+
+-- Embed the obstruction into a uniquely solvable 2x2 small integer system.
+abbrev pub thirds : System 2
+thirds = two_rows (pair (fin false 3 (pos 0)) z) (pair z one) (pair one z)
+
+pub data_ok : Valid thirds
+unfolding fits
+data_ok = (omega, both (λ k. Finite (thirds.a k))
+    (both _ (tt, tt) (tt, tt)) (both _ (tt, tt) (tt, tt)), both _ (tt, tt) (tt, tt))
+
+pub small : SmallSystem thirds
+unfolding val
+small =
+    (both _ (both _ (3, omega, inl (lin tt (reify atom) unfold follows in tt))
+                    (0, omega, inl (lin tt (reify atom) unfold follows in tt)))
+            (both _ (0, omega, inl (lin tt (reify atom) unfold follows in tt))
+                    (1, omega, inl (lin tt (reify atom) unfold follows in tt))),
+     both _ (1, omega, inl (lin tt (reify atom) unfold follows in tt))
+            (0, omega, inl (lin tt (reify atom) unfold follows in tt)))
+
+abbrev root : FV.Solver.Model.Vector 2
+root k = val (thirds.b k) * (1 // 3)
+
+pub uniquely : Unique thirds
+unfolding val
+uniquely = (root,
+    both _ (rw (indices.0, indices.1) (lin tt (reify atom) unfold follows in tt))
+           (rw (indices.0, indices.1) (lin tt (reify atom) unfold follows in tt)),
+    λ v h. both (λ k. v k ≡ root k)
+      (lin (multiple (1 // 3) (rw (indices.0, indices.1) at (h i))) (reify atom) unfold follows in tt)
+      (lin (rw (indices.0, indices.1) at (h j)) (reify atom) unfold follows in tt))
+
+first_row : (x : Answer 2) → residual thirds x ≤ val limit →
+    abs (nat 3 * val (x i) - 𝟙) ≤ bit 56
+unfolding val
+first_row x bound =
+    let h = rw (indices.0, indices.1) at bound in
+    let r = ≤_trans _ _ _ (≤-max_left ℚ_algebra _ _) h in
+    let row : apply (coefficients thirds) (values x) i - rhs thirds i ≡ nat 3 * val (x i) - 𝟙 =
+          rw (indices.0, indices.1) (lin tt (reify atom) unfold follows in tt) in
+    let reduced = rw (indices.0, indices.1) at row in
+    subst (λ q. abs q ≤ bit 56) reduced r
+
+pub unattainable : ¬ (A.Attainable limit thirds)
+unattainable (x, meets) = impossible (x i) (meets.2 i) (first_row x meets.3)
+
+pub coverage_conflict : (p : A.Program 2) → A.AbsoluteResidual p →
+    ¬ (FV.Solver.Clauses.SmallCoverage (p limit))
+coverage_conflict p required mandatory =
+    let ((x, result), _) = mandatory thirds data_ok uniquely small in
+    unattainable (x, required limit thirds x result)
+
+-- The rounded third gives a residual of exactly 2^-54. Under the revised
+-- small-system policy this request must receive a solution.
+abbrev pub achievable : Float
+achievable = fin false 1 (negsuc 53)
+
+abbrev pub rounded : Answer 2
+rounded = pair (fin false 6004799503160661 (negsuc 53)) z
+
+pub allowed_answer : A.Meets achievable thirds rounded
+unfolding val computes fits
+allowed_answer =
+    (((tt, tt), tt), data_ok, both _ (tt, tt) (tt, tt), rw (indices.0, indices.1) tt)
+
+pub mandatory_answer : (p : A.Program 2) → A.Draft p →
+    FV.Solver.Model.MustSolve (p achievable) thirds
+mandatory_answer p d = d.small achievable thirds uniquely small (rounded, allowed_answer)
+
+pub no_false_success : (p : A.Program 2) → A.Draft p → (x : Answer 2) →
+    ¬ (p limit thirds (FV.Solver.Model.solved x))
+no_false_success p d x got = unattainable (x, d.absolute limit thirds x got)

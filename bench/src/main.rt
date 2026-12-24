@@ -1,0 +1,87 @@
+//! In-process timings of the production numerical function on prebuilt inputs.
+//! All data arguments are decimal binary64 bit patterns. Print the exact
+//! answer after each measurement so the harness can audit every result.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+use exact::{Nat, Digits, Input, Solution, Words};
+use std::time::Instant;
+
+fn hex(n: &Nat) {
+    match n {
+        Nat::Zero => print!("0"),
+        Nat::More { lo, hi } => {
+            hex(hi);
+            print!("{:08x}", lo);
+        }
+    }
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let n = args.next().unwrap().parse::<usize>().unwrap();
+    let reps = args.next().unwrap().parse::<usize>().unwrap();
+    let mut words = Vec::new();
+    while let Some(arg) = args.next() {
+        if arg == "--stdin" {
+            let input = std::io::stdin();
+            let mut line = String::new();
+            loop {
+                line.clear();
+                if input.read_line(&mut line).unwrap() == 0 { break; }
+                for field in line.split_ascii_whitespace() {
+                    words.push(field.parse::<u64>().unwrap());
+                }
+            }
+        } else {
+            words.push(arg.parse::<u64>().unwrap());
+        }
+    }
+    // Optional final relative tolerance. Infer it from the validated size.
+    let rel = if n > 0 && n < words.len() && words.len() >= 2 &&
+        (words.len()-2)/(n+1) == n && (words.len()-2)%(n+1) == 0 {
+        words.pop()
+    } else { None };
+    let size = words.len();
+    if n == 0 || n >= size || (size-1) / (n+1) != n || (size-1) % (n+1) != 0 {
+        println!("bad input");
+        return;
+    }
+    let mut matrix = Input::Empty;
+    let mut i = n;
+    while i > 0 {
+        i -= 1;
+        let mut row = Words::Empty;
+        let mut j = n;
+        while j > 0 {
+            j -= 1;
+            row = Words::More(words[i*n+j], Box::new(row));
+        }
+        matrix = Input::More(row, words[n*n+i], Box::new(matrix));
+    }
+    let eps = words[size-1];
+    for _ in 0..reps {
+        let start = Instant::now();
+        let answer = match rel {
+            Some(r) => exact::solve_square_relative(&matrix, eps, r),
+            None => exact::solve_square(&matrix, eps),
+        };
+        let ns = start.elapsed().as_nanos() as u64;
+        match answer {
+            Solution::Solved(k, v) => {
+                print!("{} ", ns);
+                hex(&k);
+                let mut tail = &v;
+                while let Digits::More(x, t) = tail {
+                    print!(" ");
+                    hex(&x.0);
+                    print!(" ");
+                    hex(&x.1);
+                    tail = &**t;
+                }
+                println!();
+            }
+            _ => { println!("unexpected status"); return; }
+        }
+    }
+}

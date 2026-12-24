@@ -1,0 +1,173 @@
+use Prim.Native.Nat as N
+from Prim.Native.Nat use ℕ, suc, zero, ◌<◌ as ◌<ₙ◌, ◌≤◌ as ◌≤ₙ◌, ◌^◌
+from FV.Solver.Square use Seq, link, end, len, get, Raw, Vec, entry, item, original, OK
+from FV.Solver.Machine use unpack, field, mag
+from FV.Solver.Elim use Rows, Row, cells, rows, finite as test, well, allow, rhsvec, cost, budget
+from FV.Solver.Gaussian use All, cases, drop, f0, fst_eq, width, Sat, holds, dot, cancel
+from FV.Solver.NativeInputs use decode, finite, eps_value, nonnegative, f
+from FV.Solver.NativeNumbers use unit, nonneg, value, weight
+from FV.Solver.Model use Vector, Exact, sum, apply, coefficients, rhs
+from RattleFloats.Proofs.ErrorFree use Good
+from RattleFloats.Proofs.RoundRat use bit_pos
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌, ◌✕◌
+from native.Bool use leb, ltb, eqb
+from native.Fin use Fin, is_lt, succ
+from reals.Rational.Rat use nat, ℚ, abs, 𝟘, 𝟙, ◌*◌, ◌≤◌
+from reals.Rational.RatLaws use nat-add
+from std.Bool use true, and-eq-true_iff, ◌&&◌
+from std.Path use ap, fun_ext, refl, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} (d : A) (P : A → Type 0) where
+  pub every : (n : ℕ) (s : Seq A) → len s ≡ n → All P s → (i : Fin n) → P (get d s i.val)
+  every zero s c h = λ i. absurd (omega (is_lt i))
+  every (suc n) end c h = absurd omega
+  every (suc n) (link x xs) c h =
+      cases (λ i. P (get d (link x xs) i.val)) h.0 (every n xs omega h.1)
+
+  pub collect : (n : ℕ) (s : Seq A) → len s ≡ n → ((i : Fin n) → P (get d s i.val)) → All P s
+  collect n end c h = tt
+  collect zero (link x xs) c h = absurd omega
+  collect (suc n) (link x xs) c h = (h (f0 n), collect n xs omega (λ i. h (succ i)))
+
+abbrev Cell : ℕ → Type 0
+Cell x = Good (f x)
+abbrev ValidRow : ℕ → Seq ℕ × ℕ → Type 0
+ValidRow n r = (len r.0 ≡ n) × Cell r.1 × All Cell r.0
+
+check_cells : (s : Seq ℕ) → (test s ≡ true → All Cell s) × (All Cell s → test s ≡ true)
+check_cells end = (λ _. tt, λ _. refl)
+check_cells (link x xs) =
+    let h = check_cells xs in
+    ((λ e. let b = (and-eq-true_iff _ _).0 e in ((decode x grind_qf).0, h.0 b.1)),
+     (λ a. let b = finite x a.0 in (and-eq-true_iff _ _).1 (grind_qf,h.1 a.1)))
+
+check_rows : (n : ℕ) (m : Raw) → (well n m ≡ true → All (ValidRow n) m) ×
+                                   (All (ValidRow n) m → well n m ≡ true)
+check_rows n end = (λ _. tt, λ _. refl)
+check_rows n (link r rs) =
+    let h = check_rows n rs in
+    ((λ e.
+        let x = (and-eq-true_iff (eqb (len r.0) n && ltb (field r.1) 2047 && test r.0) (well n rs)).0 e in
+        let y = (and-eq-true_iff (eqb (len r.0) n && ltb (field r.1) 2047) (test r.0)).0 x.0 in
+        let a = (and-eq-true_iff (eqb (len r.0) n) (ltb (field r.1) 2047)).0 y.0 in
+        ((grind_qf,(decode r.1 grind_qf).0,(check_cells r.0).0 y.1),h.0 x.1)),
+     (λ v. let b = finite r.1 v.0.1 in
+        (and-eq-true_iff (eqb (len r.0) n && ltb (field r.1) 2047 && test r.0) (well n rs)).1
+         ((and-eq-true_iff (eqb (len r.0) n && ltb (field r.1) 2047) (test r.0)).1 ((and-eq-true_iff (eqb (len r.0) n) (ltb (field r.1) 2047)).1 (grind_qf,grind_qf),
+              (check_cells r.0).1 v.0.2),h.1 v.1)))
+
+pub allowed : (m : Raw) (e : ℕ) → allow m e ≡ true → OK m e
+allowed m e h =
+    let d = (and-eq-true_iff (ltb 0 (len m) && ltb (field e) 2047 && eqb (unpack e).1 0) (well (len m) m)).0 h in
+    let b = (and-eq-true_iff (ltb 0 (len m) && ltb (field e) 2047) (eqb (unpack e).1 0)).0 d.0 in
+    let c = (and-eq-true_iff (ltb 0 (len m)) (ltb (field e) 2047)).0 b.0 in
+    let h1 : field e <ₙ 2047 = grind_qf in
+    let g = eps_value e h1 grind_qf in
+    let n = len m in
+    let valid = every (end,0) (ValidRow n) n m refl ((check_rows n m).0 d.1) in
+    ((λ i. (valid i).0), (((decode e h1).0, lin (g & nonneg (unpack e).0 ✕ bit_pos 1074)
+          (reify atom) unfold follows in tt),
+         (grind_qf, (λ i. every 0 Cell n (item m i.val).0 (valid i).0 (valid i).2), λ i. (valid i).1)))
+
+pub sign : (m : Raw) (e : ℕ) → OK m e → (unpack e).1 ≡ 0
+sign m e h = nonnegative (leb (2 ^ 63) e) (mag e)
+        (rw (decode e (finite e h.1.0.0)).1 at h.1.0.1)
+
+pub checked : (m : Raw) (e : ℕ) → OK m e → allow m e ≡ true
+checked m e h =
+    let n = len m in
+    let input = h.1.1 in
+    let valid = collect (end,0) (ValidRow n) n m refl
+        (λ i. (h.0 i, input.2 i, collect 0 Cell n (item m i.val).0 (h.0 i) (input.1 i))) in
+    let s = sign m e h in
+    let small = finite e h.1.0.0 in
+    (and-eq-true_iff (ltb 0 (len m) && ltb (field e) 2047 && eqb (unpack e).1 0) (well (len m) m)).1
+       ((and-eq-true_iff (ltb 0 (len m) && ltb (field e) 2047) (eqb (unpack e).1 0)).1 ((and-eq-true_iff (ltb 0 (len m)) (ltb (field e) 2047)).1 (grind_qf,grind_qf), grind_qf),
+        (check_rows n m).1 valid)
+
+pub height : (m : Raw) → len (rows m) ≡ len m
+height end = refl
+height (link r rs) = ap suc (height rs)
+
+pub rhs_len : (m : Rows) → len (rhsvec m) ≡ len m
+rhs_len end = refl
+rhs_len (link r rs) = ap suc (rhs_len rs)
+
+cell_count : (v : Seq ℕ) → len (cells v) ≡ len v
+cell_count end = refl
+cell_count (link a u) = ap suc (cell_count u)
+
+abbrev pub atrow : Rows → ℕ → Row
+atrow = get (end,(0,0))
+
+at_raw : (m : Raw) (i : ℕ) →
+    atrow (rows m) i ≡ (cells (item m i).0, unpack (item m i).1)
+at_raw end i = refl
+at_raw (link r rs) zero = refl
+at_raw (link r rs) (suc i) = at_raw rs i
+
+at_cell : (w : Seq ℕ) (j : ℕ) → entry (cells w) j ≡ unpack (get 0 w j)
+at_cell end j = refl
+at_cell (link a u) zero = refl
+at_cell (link a u) (suc j) = at_cell u j
+
+rhs_entry : (m : Rows) (i : ℕ) → entry (rhsvec m) i ≡ (atrow m i).1
+rhs_entry end i = refl
+rhs_entry (link r rs) zero = refl
+rhs_entry (link r rs) (suc i) = rhs_entry rs i
+
+pub bound_row : (m : Rows) (i : ℕ) → cost (atrow m i).0 ≤ₙ budget m
+bound_row end i = omega
+bound_row (link r rs) zero = omega
+bound_row (link r rs) (suc i) = omega (bound_row rs i)
+
+pub money : (n : ℕ) (v : Vec) → len v ≡ n →
+    sum n (λ i. abs (value (entry v i.val))) ≤ nat (cost v) * unit
+money zero v h = lin (nonneg (cost v) ✕ bit_pos 1074) (reify atom) unfold follows in tt
+money (suc n) end h = absurd omega
+money (suc n) (link a u) h =
+    rw (fst_eq n, nat-add (N.◌+◌ a.0 a.1) (cost u))
+       (lin (weight a & money n u omega) (reify atom) unfold follows in tt)
+
+sum_dot : (n : ℕ) (a : Vec) (x : Vector n) → len a ≡ n →
+    sum n (λ j. value (entry a j.val) * x j) ≡ dot n a x * unit
+sum_dot zero v x h = lin tt (reify atom) unfold follows in tt
+sum_dot (suc n) end x h = absurd omega
+sum_dot (suc n) (link a v) x h =
+    rw (fst_eq n) (lin (sum_dot n v (drop x) omega) (reify atom) unfold follows in tt)
+
+mod _ (m : Raw) (e : ℕ) (ok : OK m e) where
+  pub widths : All (width (len m)) (rows m)
+  widths = collect (end,(0,0)) (width (len m)) (len m) (rows m) (height m)
+       (λ i. rw (at_raw m i.val) (cell_count (item m i.val).0 ∙ ok.0 i))
+
+  pub coeff : (i : Fin (len m)) → coefficients (original m) i ≡
+         (λ j. value (entry (atrow (rows m) i.val).0 j.val))
+  coeff i = fun_ext (λ j. rw (at_raw m i.val, at_cell (item m i.val).0 j.val)
+        (decode _ (finite _ (ok.1.1.1 i j))).1)
+
+  pub right : (i : Fin (len m)) → rhs (original m) i ≡ value (atrow (rows m) i.val).1
+  right i = rw (at_raw m i.val) (decode _ (finite _ (ok.1.1.2 i))).1
+
+  pub right_vec : (i : Fin (len m)) → rhs (original m) i ≡ value (entry (rhsvec (rows m)) i.val)
+  right_vec i = rw (rhs_entry (rows m) i.val) (right i)
+
+  pub row_width : (i : Fin (len m)) → width (len m) (atrow (rows m) i.val)
+  row_width = every (end,(0,0)) (width (len m)) (len m) (rows m) (height m) widths
+
+  pub equation : (x : Vector (len m)) (i : Fin (len m)) →
+         apply (coefficients (original m)) x i ≡ dot (len m) (atrow (rows m) i.val).0 x * unit
+  equation x i = ap (λ (a : Vector (len m)). sum (len m) (λ j. a j * x j)) (coeff i) ∙
+      sum_dot _ _ x (row_width i)
+
+  pub forward : (x : Vector (len m)) (t : ℚ) → Sat (rows m) x t → (i : Fin (len m)) →
+        apply (coefficients (original m)) x i ≡ rhs (original m) i * t
+  forward x t h i =
+      let a = every (end,(0,0)) (holds x t) _ (rows m) (height m) h i in
+      rw (equation x i, right i) (lin (multiple unit a) (reify atom) unfold follows in tt)
+
+  pub backward : (x : Vector (len m)) → Exact (original m) x → Sat (rows m) x 𝟙
+  backward x h =
+      let nz : ¬ (unit ≡ 𝟘) = λ bad. bit_pos 1074 (lin bad (reify atom) unfold follows in tt) in
+      collect (end,(0,0)) (holds x 𝟙) _ (rows m) (height m)
+         (λ i. cancel unit _ _ nz (lin (equation x i & h i & right i) (reify atom) unfold follows in tt))

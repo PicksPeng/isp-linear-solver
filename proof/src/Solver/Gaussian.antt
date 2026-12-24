@@ -1,0 +1,458 @@
+use Prim.Native.Nat as N
+from Prim.Native.Nat use ℕ, zero, suc, ◌<◌ as ◌<ₙ◌
+from FV.Solver.Square use Seq, link, end, len, Vec, entry
+from FV.Solver.Machine use Z, product, zero as iszero
+from FV.Solver.Elim use Row, Rows, head, rest, lead, vanishes, pick, cross, eliminate, reduce, subdot, mult, lift, gauss, base, low, high, clean, chop, trim, prepare,
+    gap, quot, divides, divisible, quotients, shorten, shrink, chain, compact, signed_quot
+from FV.Solver.NativeNumbers use z, prod, minor_eq, eq_zero, zero_eq, positive
+from FV.Solver.Model use Vector
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌
+from native.Nat use mod-add-div
+from native.Bool use ltb
+from native.Fin use Fin, mk, succ, succ-ne-zero, zero as first, val_path, is_lt
+from reals.Rational.Rat use nat, ℚ, inv, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌
+from reals.Rational.RatLaws use mul-inv, nat-add, nat-mul
+from reals.Rational.RatFacts use zero-lt-one
+from std.Bool use Bool, true, false, ◌&&◌, and-eq-true_iff
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, fun_ext, subst, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub nil_case : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+nil_case true = inl refl
+nil_case false = inr refl
+
+abbrev pub f0 : (n : ℕ) → Fin (suc n)
+f0 n = mk 0 omega
+
+pub cases : {n : ℕ} (P : Fin (suc n) → Type 0) → P (f0 n) →
+    ((i : Fin n) → P (succ i)) → (i : Fin (suc n)) → P i
+cases {n} P l r i =
+    let split : (i.val ≡ 0) ⊎ (0 <ₙ i.val) = omega in
+    elim split [
+      inl e ↦ subst P (val_path {i = f0 n} {j = i} (sym e)) l
+    | inr h ↦ let j = mk {n = n} (N.◌-◌ i.val 1) (omega (is_lt i)) in
+              subst P (val_path {i = succ j} {j = i} omega) (r j) ]
+
+pub fst_eq : (n : ℕ) → first n ≡ f0 n
+fst_eq n = cases (λ i. i ≡ first n → i ≡ f0 n) (λ _. refl)
+     (λ i h. absurd (succ-ne-zero i h)) (first n) refl
+
+abbrev push_at : {n : ℕ} → ℚ → Vector n → (j : ℕ) → j <ₙ suc n → ℚ
+push_at a x zero h = a
+push_at a x (suc j) h = x (mk j omega)
+
+abbrev pub push : {n : ℕ} → ℚ → Vector n → Vector (suc n)
+push a x i = push_at a x i.val (is_lt i)
+abbrev pub drop : {n : ℕ} → Vector (suc n) → Vector n
+drop x i = x (succ i)
+
+pub drop_push : {n : ℕ} (a : ℚ) (x : Vector n) → drop (push a x) ≡ x
+drop_push a x = fun_ext (λ i. ap x (val_path refl))
+
+abbrev pub All : {A : Type 0} → (A → Type 0) → Seq A → Type 0
+All P end = Unit {0}
+All P (link r rs) = P r × All P rs
+
+abbrev pub width : ℕ → Row → Type 0
+width n r = len r.0 ≡ n
+
+abbrev pub dot : (n : ℕ) → Vec → Vector n → ℚ
+dot zero a x = 𝟘
+dot (suc n) a x = z (head a) * x (f0 n) + dot n (rest a) (drop x)
+
+abbrev pub holds : {n : ℕ} → Vector n → ℚ → Row → Type 0
+holds {n} x t r = dot n r.0 x ≡ z r.1 * t
+
+abbrev pub Sat : {n : ℕ} → Rows → Vector n → ℚ → Type 0
+Sat m x t = All (holds x t) m
+
+abbrev pub Null : ℕ → Rows → Type 0
+Null n m = (x : Vector n) × Sat m x 𝟘 × ((i : Fin n) × (x i ≢ 𝟘))
+
+abbrev pub Fits : {n : ℕ} → Z → Vec → Vector n → Type 0
+Fits {n} d v x = (len v ≡ n) × ((i : Fin n) → z d * x i ≡ z (entry v i.val))
+
+abbrev pub Good : ℕ → Rows → Z × Vec → Type 0
+Good n m t =
+    (iszero t.0 → Null n m) ×
+    (¬ (iszero t.0) → (x : Vector n) × Sat m x 𝟙 ×
+        ((y : Vector n) → Sat m y 𝟙 → (i : Fin n) → y i ≡ x i) × Fits t.0 t.1 x)
+
+pub cancel : (a x y : ℚ) → a ≢ 𝟘 → a * x ≡ a * y → x ≡ y
+cancel a x y nz h =
+    lin (multiple (inv a) h & multiple x (mul-inv a nz) & multiple y (mul-inv a nz))
+      (reify atom) unfold follows in tt
+
+pub nzprod : (a b : ℚ) → a ≢ 𝟘 → b ≢ 𝟘 → a * b ≢ 𝟘
+nzprod a b na nb e = nb (cancel a b 𝟘 na (lin e (reify atom) unfold follows in tt))
+
+pub one_ne : 𝟙 ≢ 𝟘
+one_ne h = zero-lt-one (lin h (reify atom) unfold follows in tt)
+
+abbrev Pivot : Row → Rows → Row × Rows → Type 1
+Pivot r rs q =
+    (len q.1 ≡ len rs) ×
+    ((P : Row → Type 0) → (P r × All P rs → P q.0 × All P q.1) ×
+                           (P q.0 × All P q.1 → P r × All P rs)) ×
+    (iszero (lead q.0) → iszero (lead r) × All (λ s. iszero (lead s)) rs)
+
+pivot_ok : (r : Row) (rs : Rows) → Pivot r rs (pick r rs)
+pivot_ok r end = (refl, (λ _. (λ h. h, λ h. h)), λ h. (h,tt))
+pivot_ok r (link s ss) =
+    let h = pivot_ok s ss in
+    elim (nil_case (vanishes (lead r))) [
+      inl e ↦ rw e
+        (ap suc h.0,
+         (λ P. ((λ x. let y = (h.1 P).0 x.1 in (y.0,(x.0,y.1))),
+                (λ x. (x.1.0, (h.1 P).1 (x.0,x.1.1))))),
+         λ zq. (grind_qf, h.2 zq))
+    | inr e ↦ rw e (refl, (λ _. (λ x. x, λ x. x)), λ zq. absurd grind_qf) ]
+
+cross_ok : (n : ℕ) (a b : Z) (r p : Vec) (x : Vector n) → len r ≡ n →
+    (len (cross a b r p) ≡ n) ×
+    (dot n (cross a b r p) x ≡ z a * dot n r x - z b * dot n p x)
+cross_ok zero a b end p x h = (refl, lin tt (reify atom) unfold follows in tt)
+cross_ok zero a b (link c cs) p x h = absurd omega
+cross_ok (suc n) a b end p x h = absurd omega
+cross_ok (suc n) a b (link c cs) p x h =
+    let t = cross_ok n a b cs (rest p) (drop x) omega in
+    (ap suc t.0, rw (minor_eq a b (head p) c, t.1) (lin tt (reify atom) unfold follows in tt))
+
+pub reduced_len : (p : Row) (rs : Rows) → len (reduce p rs) ≡ len rs
+reduced_len p end = refl
+reduced_len p (link r rs) = ap suc (reduced_len p rs)
+
+by_rest : (n : ℕ) (v : Vec) → len v ≡ suc n → len (rest v) ≡ n
+by_rest n end h = absurd omega
+by_rest n (link x xs) h = omega
+
+pub reduced_width : (n : ℕ) (p : Row) (rs : Rows) → All (width (suc n)) rs → All (width n) (reduce p rs)
+reduced_width n p end h = tt
+reduced_width n p (link r rs) h =
+    let k : len (rest r.0) ≡ n = by_rest n r.0 h.0 in
+    ((cross_ok n (lead p) (lead r) (rest r.0) (rest p.0) (λ _. 𝟘) k).0, reduced_width n p rs h.1)
+
+-- Dropping the pivot equation and variable is reversible when that
+-- equation holds and its first coefficient is nonzero.
+pub equiv : (n : ℕ) (p : Row) (rs : Rows) (x : Vector (suc n)) (t : ℚ) →
+    z (lead p) ≢ 𝟘 → All (width (suc n)) rs → holds x t p →
+    (Sat rs x t → Sat (reduce p rs) (drop x) t) ×
+    (Sat (reduce p rs) (drop x) t → Sat rs x t)
+equiv n p end x t nz w hp = (λ _. tt, λ _. tt)
+equiv n p (link r rs) x t nz w hp =
+    let a = z (lead p) in
+    let b = z (lead r) in
+    let c = (cross_ok n (lead p) (lead r) (rest r.0) (rest p.0) (drop x) (by_rest n r.0 w.0)).1 in
+    let e : dot n (eliminate p r).0 (drop x) - z (eliminate p r).1 * t ≡
+              a * (dot (suc n) r.0 x - z r.1 * t) =
+          rw (c, minor_eq (lead p) (lead r) p.1 r.1)
+              (lin (multiple b hp) (reify atom) unfold follows in tt) in
+    let tail = equiv n p rs x t nz w.1 hp in
+    ((λ y. (lin (e & multiple a y.0) (reify atom) unfold follows in tt, tail.0 y.1)),
+     (λ y. (cancel a _ _ nz (lin (e & y.0) (reify atom) unfold follows in tt), tail.1 y.1)))
+
+abbrev back : {n : ℕ} → Row → Vector n → ℚ → Vector (suc n)
+back {n} p y t = push ((z p.1 * t - dot n (rest p.0) y) * inv (z (lead p))) y
+
+back_ok : (n : ℕ) (p : Row) (y : Vector n) (t : ℚ) → z (lead p) ≢ 𝟘 →
+    holds (back p y t) t p
+back_ok n p y t nz =
+    let h = mul-inv _ nz in
+    rw (drop_push _ y) (lin (multiple (z p.1 * t - dot n (rest p.0) y) h) (reify atom) unfold follows in tt)
+
+unique_back : (n : ℕ) (p : Row) (x y : Vector (suc n)) → z (lead p) ≢ 𝟘 →
+    holds x 𝟙 p → holds y 𝟙 p → ((i : Fin n) → drop x i ≡ drop y i) →
+    (i : Fin (suc n)) → x i ≡ y i
+unique_back n p x y nz hx hy eq =
+    cases (λ i. x i ≡ y i)
+      (cancel _ _ _ nz (lin (hx & hy & ap (dot n (rest p.0)) (fun_ext eq)) (reify atom) unfold follows in tt)) eq
+
+pub sub_ok : (n : ℕ) (d b : Z) (a v : Vec) (x : Vector n) → len a ≡ n → Fits d v x →
+    z (subdot b a v) ≡ z b - z d * dot n a x
+sub_ok zero d b end v x w h = lin tt (reify atom) unfold follows in tt
+sub_ok zero d b (link a u) v x w h = absurd omega
+sub_ok (suc n) d b end v x w h = absurd omega
+sub_ok (suc n) d b (link a u) end x w h = absurd (omega (h.0))
+sub_ok (suc n) d b (link a u) (link c v) x w h =
+    let t = product a c in
+    let b' : Z = (N.◌+◌ b.0 t.1,N.◌+◌ b.1 t.0) in
+    let e : z b' ≡ z b - z a * z c =
+          rw (nat-add b.0, nat-add b.1) (lin (prod a c) (reify atom) unfold follows in tt) in
+    let ih = sub_ok n d b' u v (drop x) omega (omega (h.0), λ i. h.1 (succ i)) in
+    lin (e & ih & multiple (z a) (h.1 (f0 n))) (reify atom) unfold follows in tt
+
+mul_len : (a : Z) (v : Vec) → len (mult a v) ≡ len v
+mul_len a end = refl
+mul_len a (link c v) = ap suc (mul_len a v)
+
+mul_entry : (a : Z) (v : Vec) (i : ℕ) → z (entry (mult a v) i) ≡ z a * z (entry v i)
+mul_entry a end i = lin tt (reify atom) unfold follows in tt
+mul_entry a (link c v) zero = prod a c
+mul_entry a (link c v) (suc i) = mul_entry a v i
+
+lift_ok : (n : ℕ) (p : Row) (d : Z) (v : Vec) (x : Vector (suc n)) →
+    width (suc n) p → holds x 𝟙 p → Fits d v (drop x) →
+    Fits (lift p (d,v)).0 (lift p (d,v)).1 x
+lift_ok n p d v x w e h =
+    let a = lead p in
+    let b = product p.1 d in
+    let l = lift p (d,v) in
+    let one = sub_ok n d b (rest p.0) v (drop x) (by_rest n _ w) h in
+    (ap suc (mul_len a v ∙ h.0),
+     cases (λ i. z l.0 * x i ≡ z (entry l.1 i.val))
+       (rw (prod a d) (lin (one & prod p.1 d & multiple (z d) e) (reify atom) unfold follows in tt))
+       (λ i. rw (prod a d, mul_entry a v i.val)
+              (lin (multiple (z a) (h.1 i)) (reify atom) unfold follows in tt)))
+
+pub zero_dot : (n : ℕ) (v : Vec) → dot n v (λ _. 𝟘) ≡ 𝟘
+zero_dot zero v = refl
+zero_dot (suc n) v = lin (zero_dot n (rest v)) (reify atom) unfold follows in tt
+
+first_null : (n : ℕ) (m : Rows) → All (λ r. iszero (lead r)) m →
+    Sat m (push {n = n} 𝟙 (λ _. 𝟘)) 𝟘
+first_null n end h = tt
+first_null n (link r rs) h =
+    (rw (drop_push 𝟙 (λ (_ : Fin n). 𝟘))
+       (lin (zero_eq (lead r) h.0 & zero_dot n (rest r.0)) (reify atom) unfold follows in tt),
+     first_null n rs h.1)
+
+step : (n : ℕ) (p : Row) (rs : Rows) (t : Z × Vec) → z (lead p) ≢ 𝟘 →
+    All (width (suc n)) (link p rs) → Good n (reduce p rs) t →
+    Good (suc n) (link p rs) (lift p t)
+step n p rs t nz w ih =
+    let extend : (y : Vector n) (k : ℚ) → Sat (reduce p rs) y k →
+                   Sat (link p rs) (back p y k) k =
+          λ y k sat.
+            let x = back p y k in
+            let a = back_ok n p y k nz in
+            (a, (equiv n p rs x k nz w.1 a).1 (rw (drop_push _ y) sat)) in
+    ((λ zero_d.
+        let e = sym (prod (lead p) t.0) ∙ zero_eq _ zero_d in
+        let h = eq_zero t.0 (cancel (z (lead p)) (z t.0) 𝟘 nz (lin e (reify atom) unfold follows in tt)) in
+        let (y, sat, (i, nonzero)) = ih.0 h in
+        (back p y 𝟘, extend y 𝟘 sat, (succ i, λ bad. nonzero (sym (ap (λ f. f i) (drop_push ((z p.1 * 𝟘 - dot n (rest p.0) y) * inv (z (lead p))) y)) ∙ bad)))),
+     (λ nonzero.
+        let h : ¬ (iszero t.0) = λ zero_d. nonzero (eq_zero _ (prod (lead p) t.0 ∙
+            lin (multiple (z (lead p)) (zero_eq t.0 zero_d)) (reify atom) unfold follows in tt)) in
+        let (y, sat, un, fits) = ih.1 h in
+        let x = back p y 𝟙 in
+        let ok = extend y 𝟙 sat in
+        let dx : drop x ≡ y = drop_push ((z p.1 * 𝟙 - dot n (rest p.0) y) * inv (z (lead p))) y in
+        (x, ok, (λ u hu. unique_back n p u x nz hu.0 ok.0
+            (λ i. un (drop u) ((equiv n p rs u 𝟙 nz w.1 hu.0).0 hu.1) i ∙ sym (ap (λ f. f i) dx))),
+         lift_ok n p t.0 t.1 x w.0 ok.0 (subst (Fits t.0 t.1) (sym dx) fits))))
+
+permute : (n : ℕ) (r : Row) (rs : Rows) (q : Row × Rows) (t : Z × Vec) →
+    Pivot r rs q → Good n (link q.0 q.1) t → Good n (link r rs) t
+permute n r rs q t h g =
+    ((λ zero_d. let (y,sat,nz) = g.0 zero_d in (y, (h.1 (holds y 𝟘)).1 sat, nz)),
+     (λ nz. let (y,sat,un,fit) = g.1 nz in
+        (y, (h.1 (holds y 𝟙)).1 sat, (λ u hu. un u ((h.1 (holds u 𝟙)).0 hu)),fit)))
+
+low_eq : (a : ℕ) → N.◌%◌ a base ≡ 0 → nat a ≡ nat base * nat (N.◌/◌ a base)
+low_eq a h =
+    let e : a ≡ N.◌*◌ base (N.◌/◌ a base) = omega (mod-add-div a base) in
+    ap nat e ∙ nat-mul _ _
+
+high_eq : (a : Z) → low a ≡ true → z a ≡ nat base * z (high a)
+high_eq a h = lin (low_eq a.0 grind_qf & low_eq a.1 grind_qf) (reify atom) unfold follows in tt
+
+chop_len : (a : Vec) → len (chop a) ≡ len a
+chop_len end = refl
+chop_len (link r rs) = ap suc (chop_len rs)
+
+zero_dot_empty : (n : ℕ) (x : Vector n) → dot n end x ≡ 𝟘
+zero_dot_empty zero x = refl
+zero_dot_empty (suc n) x = lin (zero_dot_empty n (drop x)) (reify atom) unfold follows in tt
+
+chop_dot : (n : ℕ) (a : Vec) (x : Vector n) → clean a ≡ true →
+    dot n a x ≡ nat base * dot n (chop a) x
+chop_dot zero a x h = lin tt (reify atom) unfold follows in tt
+chop_dot (suc n) end x h = rw (zero_dot_empty n (drop x)) (lin tt (reify atom) unfold follows in tt)
+chop_dot (suc n) (link a v) x h =
+    let e = (and-eq-true_iff (low a) (clean v)).0 h in
+    lin (multiple (x (f0 n)) (high_eq a e.0) & chop_dot n v (drop x) e.1) (reify atom) unfold follows in tt
+
+trim_len : (k : ℕ) (r : Row) → len (trim k r).0 ≡ len r.0
+trim_len zero r = refl
+trim_len (suc k) r = elim (nil_case (low r.1 && clean r.0)) [
+    inl e ↦ rw e (trim_len k (chop r.0,high r.1) ∙ chop_len r.0)
+  | inr e ↦ rw e refl ]
+
+trim_sat : (k : ℕ) (r : Row) {n : ℕ} (x : Vector n) (t : ℚ) →
+     (holds x t r → holds x t (trim k r)) × (holds x t (trim k r) → holds x t r)
+trim_sat zero r x t = ((λ h. h), λ h. h)
+trim_sat (suc k) r {n} x t = elim (nil_case (low r.1 && clean r.0)) [
+    inl e ↦
+      let both = (and-eq-true_iff (low r.1) (clean r.0)).0 e in
+      let dh = chop_dot n r.0 x both.1 in
+      let bh = multiple t (high_eq r.1 both.0) in
+      let nz : nat base ≢ 𝟘 = λ h. zero-lt-one (lin h (reify atom) unfold follows in tt) in
+      let ih = trim_sat k (chop r.0,high r.1) x t in
+      rw e ((λ h. ih.0 (cancel (nat base) _ _ nz (lin (dh & bh & h) (reify atom) unfold follows in tt))),
+            λ h. lin (dh & bh & multiple (nat base) (ih.1 h)) (reify atom) unfold follows in tt)
+  | inr e ↦ rw e ((λ h. h), λ h. h) ]
+
+pub prep_len : (m : Rows) → len (prepare m) ≡ len m
+prep_len end = refl
+prep_len (link r rs) = ap suc (prep_len rs)
+
+pub prep_width : (n : ℕ) (m : Rows) → All (width n) m → All (width n) (prepare m)
+prep_width n end h = tt
+prep_width n (link r rs) h = (trim_len 64 r ∙ h.0, prep_width n rs h.1)
+
+prep_sat : (m : Rows) {n : ℕ} (x : Vector n) (t : ℚ) →
+    (Sat m x t → Sat (prepare m) x t) × (Sat (prepare m) x t → Sat m x t)
+prep_sat end x t = ((λ _. tt), λ _. tt)
+prep_sat (link r rs) x t =
+    let a = trim_sat 64 r x t in
+    let b = prep_sat rs x t in
+    ((λ h. (a.0 h.0, b.0 h.1)), λ h. (a.1 h.0, b.1 h.1))
+
+pub prep_good : (n : ℕ) (m : Rows) (t : Z × Vec) → Good n (prepare m) t → Good n m t
+prep_good n m t h =
+    ((λ z0. let (x,sat,nz) = h.0 z0 in (x,(prep_sat m x 𝟘).1 sat,nz)),
+     λ nz. let (x,sat,un,fit) = h.1 nz in
+         (x,(prep_sat m x 𝟙).1 sat, (λ y hy. un y ((prep_sat m y 𝟙).0 hy)),fit))
+
+-- The quotient is used only after the remainder test succeeds.
+factor : (d : ℕ) (a : Z) → divides d a ≡ true → z a ≡ nat d * z (quot d a)
+factor d a h =
+    let b = gap a in
+    let rem : N.◌%◌ b d ≡ 0 = grind_qf in
+    let e : b ≡ N.◌*◌ d (N.◌/◌ b d) = omega (mod-add-div b d, rem) in
+    let f = ap nat e ∙ nat-mul _ _ in
+    elim (nil_case (ltb a.0 a.1)) [
+      inl lt ↦
+        let w : a.1 ≡ N.◌+◌ a.0 b = grind_qf in
+        let s = ap nat w ∙ nat-add _ _ in
+        let y : quot d a ≡ (0,N.◌/◌ b d) = grind_qf in
+        rw y (lin (s & f) (reify atom) unfold follows in tt)
+    | inr ge ↦
+        let w : a.0 ≡ N.◌+◌ a.1 b = grind_qf in
+        let s = ap nat w ∙ nat-add _ _ in
+        let y : quot d a ≡ (N.◌/◌ b d,0) = grind_qf in
+        rw y (lin (s & f) (reify atom) unfold follows in tt) ]
+
+quot_len : (d : ℕ) (a : Vec) → len (quotients d a) ≡ len a
+quot_len d end = refl
+quot_len d (link u v) = ap suc (quot_len d v)
+
+quot_dot : (n d : ℕ) (a : Vec) (x : Vector n) → divisible d a ≡ true →
+    dot n a x ≡ nat d * dot n (quotients d a) x
+quot_dot zero d a x h = lin tt (reify atom) unfold follows in tt
+quot_dot (suc n) d end x h = rw (zero_dot_empty n (drop x)) (lin tt (reify atom) unfold follows in tt)
+quot_dot (suc n) d (link a v) x h =
+    let e = (and-eq-true_iff _ _).0 h in
+    lin (multiple (x (f0 n)) (factor d a e.0) & quot_dot n d v (drop x) e.1) (reify atom) unfold follows in tt
+
+short_len : (d : ℕ) (r : Row) → len (shorten d r).0 ≡ len r.0
+short_len d r = elim (nil_case (ltb 0 d && divides d r.1 && divisible d r.0)) [
+    inl e ↦ rw e (quot_len d r.0)
+  | inr e ↦ rw e refl ]
+
+short_sat : (d : ℕ) (r : Row) {n : ℕ} (x : Vector n) (t : ℚ) →
+     (holds x t r → holds x t (shorten d r)) × (holds x t (shorten d r) → holds x t r)
+short_sat d r {n} x t = elim (nil_case (ltb 0 d && divides d r.1 && divisible d r.0)) [
+    inl e ↦
+      let both = (and-eq-true_iff _ _).0 e in
+      let rhs = (and-eq-true_iff _ _).0 both.0 in
+      let dh = quot_dot n d r.0 x both.1 in
+      let bh = multiple t (factor d r.1 rhs.1) in
+      let nz : nat d ≢ 𝟘 = λ h. positive d grind_qf (lin h (reify atom) unfold follows in tt) in
+      rw e ((λ h. cancel (nat d) _ _ nz (lin (dh & bh & h) (reify atom) unfold follows in tt)),
+            λ h. lin (dh & bh & multiple (nat d) h) (reify atom) unfold follows in tt)
+  | inr e ↦ rw e ((λ h. h), λ h. h) ]
+
+shrink_len : (d : ℕ) (m : Rows) → len (shrink d m) ≡ len m
+shrink_len d end = refl
+shrink_len d (link r rs) = ap suc (shrink_len d rs)
+
+shrink_width : (d n : ℕ) (m : Rows) → All (width n) m → All (width n) (shrink d m)
+shrink_width d n end h = tt
+shrink_width d n (link r rs) h = (short_len d r ∙ h.0, shrink_width d n rs h.1)
+
+shrink_sat : (d : ℕ) (m : Rows) {n : ℕ} (x : Vector n) (t : ℚ) →
+    (Sat m x t → Sat (shrink d m) x t) × (Sat (shrink d m) x t → Sat m x t)
+shrink_sat d end x t = ((λ _. tt), λ _. tt)
+shrink_sat d (link r rs) x t =
+    let a = short_sat d r x t in
+    let b = shrink_sat d rs x t in
+    ((λ h. (a.0 h.0, b.0 h.1)), λ h. (a.1 h.0, b.1 h.1))
+
+shrink_good : (d n : ℕ) (m : Rows) (t : Z × Vec) → Good n (shrink d m) t → Good n m t
+shrink_good d n m t h =
+    ((λ z0. let (x,sat,nz) = h.0 z0 in (x,(shrink_sat d m x 𝟘).1 sat,nz)),
+     λ nz. let (x,sat,un,fit) = h.1 nz in
+         (x,(shrink_sat d m x 𝟙).1 sat, (λ y hy. un y ((shrink_sat d m y 𝟙).0 hy)),fit))
+
+signed_factor : (a x : Z) → divides (gap a) x ≡ true →
+    z x ≡ z a * z (signed_quot a x)
+signed_factor a x ok =
+    let d = gap a in
+    let q = quot d x in
+    let e = factor d x ok in
+    elim (nil_case (ltb a.0 a.1)) [
+      inl neg ↦
+        let w : a.1 ≡ N.◌+◌ a.0 d = grind_qf in
+        let s = ap nat w ∙ nat-add _ _ in
+        let y : signed_quot a x ≡ (q.1,q.0) = grind_qf in
+        rw y (lin (e & multiple (z q) s) (reify atom) unfold follows in tt)
+    | inr pos ↦
+        let w : a.0 ≡ N.◌+◌ a.1 d = grind_qf in
+        let s = ap nat w ∙ nat-add _ _ in
+        let y : signed_quot a x ≡ q = grind_qf in
+        rw y (lin (e & multiple (z q) s) (reify atom) unfold follows in tt) ]
+
+compact_ok : (n : ℕ) (m : Rows) (p : Row) (t : Z × Vec) → z (lead p) ≢ 𝟘 →
+    Good (suc n) m (lift p t) → Good (suc n) m (compact p t)
+compact_ok n m p t nz g =
+    let a = lead p in
+    let u = subdot (product p.1 t.0) (rest p.0) t.1 in
+    let q = signed_quot a u in
+    elim (nil_case (ltb 0 (gap a) && divides (gap a) u)) [
+      inl hit ↦
+        let e = signed_factor a u ((and-eq-true_iff _ _).0 hit).1 in
+        let size = ap suc (mul_len a t.1) in
+        let pw : (i : Fin (suc n)) → z (entry (lift p t).1 i.val) ≡ z a * z (entry (link q t.1) i.val) =
+              cases (λ i. z (entry (lift p t).1 i.val) ≡ z a * z (entry (link q t.1) i.val))
+                    e (λ i. mul_entry a t.1 i.val) in
+        let de = prod a t.0 in
+        rw hit
+          ((λ zero_d. g.0 (eq_zero _ (de ∙
+              lin (multiple (z a) (zero_eq t.0 zero_d)) (reify atom) unfold follows in tt))),
+           λ nonzero.
+             let nn = nzprod (z a) (z t.0) nz (λ h. nonzero (eq_zero _ h)) in
+             let (x,sat,un,fit) = g.1 (λ h. nn (sym de ∙ zero_eq _ h)) in
+             (x,sat,un,(sym size ∙ fit.0, λ i. cancel (z a) _ _ nz
+                 (lin (multiple (x i) de & fit.1 i & pw i) (reify atom) unfold follows in tt))))
+    | inr miss ↦ rw miss g ]
+
+chain_ok : (n d : ℕ) (m : Rows) → len m ≡ n → All (width n) m → Good n m (chain n d m)
+chain_ok zero d end count w =
+    (λ h. absurd omega, λ _. ((λ _. 𝟘), tt, (λ y _ i. absurd (omega (is_lt i))),
+                                      (refl, λ i. absurd (omega (is_lt i)))))
+chain_ok zero d (link r rs) count w = absurd omega
+chain_ok (suc n) d end count w = absurd omega
+chain_ok (suc n) d (link r rs) count w =
+    let q = pick r rs in
+    let h = pivot_ok r rs in
+    let widths = (h.1 (width (suc n))).0 w in
+    elim (nil_case (vanishes (lead q.0))) [
+      inl e ↦ rw e
+        (λ _. (push 𝟙 (λ _. 𝟘), first_null n (link r rs) (h.2 grind_qf), (f0 n, one_ne)),
+         λ bad. absurd (bad refl))
+    | inr e ↦
+        let nz : z (lead q.0) ≢ 𝟘 = λ zq. let f = eq_zero (lead q.0) zq in absurd grind_qf in
+        let smaller = reduce q.0 q.1 in
+        let next = shrink d smaller in
+        let div = gap (lead q.0) in
+        let ih = shrink_good d n smaller (chain n div next)
+             (chain_ok n div next (shrink_len d smaller ∙ reduced_len q.0 q.1 ∙ h.0 ∙ omega)
+                  (shrink_width d n smaller (reduced_width n q.0 q.1 widths.1))) in
+        let t = chain n div next in
+        let good = compact_ok n (link q.0 q.1) q.0 t nz (step n q.0 q.1 t nz widths ih) in
+        rw e (permute (suc n) r rs q (compact q.0 t) h good) ]
+
+pub gaussian : (n : ℕ) (m : Rows) → len m ≡ n → All (width n) m → Good n m (gauss n m)
+gaussian n m = chain_ok n 1 m

@@ -1,0 +1,155 @@
+-- A high-precision proposal is untrusted. Check its exact residual on
+-- the original integer equations, independently of its construction.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use ℕ, suc, zero, ◌<◌ as ◌<ₙ◌, ◌^◌, ◌≤◌ as ◌≤ₙ◌
+from FV.Solver.Square use Raw, Vec, Seq, link, end, get, item, len, original, result, entry, vector, OK, Final
+from FV.Solver.Elim use Row, rows, allow, subdot, gap
+from FV.Solver.Machine use Z, mag, unpack, product
+from FV.Solver.Gaussian use All, Fits, sub_ok, dot
+from FV.Solver.SquareInputs use atrow, every, widths, height, forward, equation, right, row_width, coeff, allowed, sign
+from FV.Solver.FastProof use unique
+from FV.Solver.Dominance use identity, Dominant
+use FV.Solver.Dominance as D
+from FV.Solver.RankProof use full
+from FV.Solver.Rank use passes
+from FV.Solver.SquareProof use complete, bounded
+from FV.Solver.NativeInputs use finite, eps_value, decode as word
+from FV.Solver.NativeNumbers use z, unit, prod, digit, nonneg, inverse, eq_zero
+from FV.Solver.Model use apply, coefficients, rhs, norm, Unique
+from FV.Solver.Precision use decode
+from FV.Solver.Clauses use Identity
+use FV.Solver.Relative as R
+from FV.Solver.RelativeRun use cap, row_total
+use FV.Solver.RelativeBounds as B
+from RattleFloats.Proofs.RoundRat use bit_pos
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌, ◌✕◌
+from RattleFloats.Rounds use bit
+from reals.Rational.Rat use nat, abs, 𝟘, 𝟙, ◌*◌, ◌-◌, ◌≤◌
+from reals.Rational.RatLaws use nat-add, nat-mul, nat_mono, ℚ_algebra
+from reals.Solver.Order use abs-≤
+from native.Bool use leb
+from native.Fin use is_lt
+from native.Nat use add-zero
+from std.Logic use ◌⊎◌, inl, inr
+from std.Bool use true
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+abbrev pub base : ℕ
+base = 2 ^ 96
+abbrev pub err : Vec → Row → Z
+err x r = subdot (product r.1 (base,0)) r.0 x
+abbrev pub within : ℕ → Vec → Row → Type 0
+within l x r = N.◌*◌ (gap (err x r)) (2 ^ 1074) ≤ₙ N.◌*◌ l base
+
+abbrev pub first : Raw → Z
+first m = entry (atrow (rows m) 0).0 0
+
+abbrev pub strict : Seq ℕ → ℕ → Type 0
+strict a i = let d = mag (get 0 a i) in row_total a <ₙ N.◌+◌ d d
+
+abbrev pub diagonal : Raw → ℕ → Type 0
+diagonal end i = Unit {0}
+diagonal (link r t) i = strict r.0 i × diagonal t (suc i)
+
+at_diag : (m : Raw) (i j : ℕ) → j <ₙ len m → diagonal m i → strict (item m j).0 (N.◌+◌ i j)
+at_diag end i j l h = absurd omega
+at_diag (link r t) i zero l h = rw (add-zero i) h.0
+at_diag (link r t) i (suc j) l h =
+    let eq : N.◌+◌ i (suc j) ≡ N.◌+◌ (suc i) j = omega in
+    rw eq (at_diag t (suc i) j omega h.1)
+
+abbrev pub checked : Raw → ℕ → Vec → Type 0
+checked m l x = (len x ≡ len m) × (diagonal m 0 ⊎ passes m) ×
+    (¬ ((first m).0 ≡ N.◌+◌ (first m).1 (2 ^ 1074))) × All (within l x) (rows m)
+
+abbrev pub limit : ℕ → ℕ
+limit e = N.◌*◌ (unpack e).0 (2 ^ 1074)
+
+gap_bound : (a : Z) → (z a ≤ nat (gap a)) × (𝟘 - z a ≤ nat (gap a))
+gap_bound a =
+    let l : a.0 ≤ₙ N.◌+◌ a.1 (gap a) = grind_qf in
+    let r : a.1 ≤ₙ N.◌+◌ a.0 (gap a) = grind_qf in
+    let u = rw (nat-add a.1) at (nat_mono _ _ l) in
+    let v = rw (nat-add a.0) at (nat_mono _ _ r) in
+    (lin u (reify atom) unfold follows in tt,lin v (reify atom) unfold follows in tt)
+
+mod _ (m : Raw) (e l : ℕ) (x : Vec) (ok : OK m e) (h : checked m l x) where
+  abbrev n : ℕ
+  n = len m
+  abbrev y : FV.Solver.Model.Vector n
+  y = decode (result n 96 x)
+  abbrev s : FV.Solver.Model.System n
+  s = original m
+
+  dom : diagonal m 0 → Dominant (coefficients s)
+  dom yes_d i =
+      let a = (item m i.val).0 in
+      let w = get 0 a i.val in
+      let j : N.◌+◌ 0 i.val ≡ i.val = omega in
+      let test : strict a i.val = rw j at (at_diag m 0 i.val (is_lt i) yes_d) in
+      let count : N.◌+◌ (row_total a) 1 ≤ₙ N.◌+◌ (mag w) (mag w) = omega (test) in
+      let bound = rw (nat-add (row_total a),nat-add (mag w)) at (nat_mono _ _ count) in
+      let diag = ap abs (word w (finite w (ok.1.1.1 i i))).1 ∙ B.magnitude (leb (2 ^ 63) w) (mag w) in
+      let sum = B.row_eq a n (ok.0 i) (λ k. finite _ (ok.1.1.1 i k)) in
+      λ bad. absurd (lin (bound ✕ bit_pos 1074 & diag & sum & bad & bit_pos 1074) (reify atom) unfold follows in tt)
+
+  regular : Unique s
+  regular = unique m e ok (elim h.1 [
+       inl yes_d ↦ λ (v,sat,nz). D.regular n s (dom yes_d)
+         (v,(λ i. lin (forward m e ok v 𝟘 sat i) (reify atom) unfold follows in tt),nz)
+     | inr yes_p ↦ full m (height m) (widths m e ok) yes_p ])
+
+  other : ¬ Identity s
+  other id =
+      let (i,j,p) = identity n s ok.1.1.0 id in
+      let a = first m in
+      let eq : z (entry (atrow (rows m) i.val).0 i.val) * unit ≡ 𝟙 = std.Path.sym (ap (λ g. g i) (coeff m e ok i)) ∙ p in
+      let u = rw j at eq in
+      let t : z a * unit ≡ 𝟙 = lin u (reify atom) unfold follows in tt in
+      h.2 (eq_zero (a.0,N.◌+◌ a.1 (2 ^ 1074)) (rw (nat-add a.1)
+        (lin (multiple (nat (2 ^ 1074)) t & multiple (z a) (inverse 1074)) (reify atom) unfold follows in tt)))
+
+  fit : Fits (base,0) x y
+  fit = (h.0,λ i. rw (digit (entry x i.val))
+      (lin (multiple (z (entry x i.val)) (inverse 96)) (reify atom) unfold follows in tt))
+
+  good : norm n (λ i. apply (coefficients s) y i - rhs s i) ≤ nat l * unit * unit
+  good = bounded n _ _ (lin (nonneg l ✕ bit_pos 1074 ✕ bit_pos 1074) (reify atom) unfold follows in tt) (λ i.
+      let r = atrow (rows m) i.val in
+      let a = err x r in
+      let g = gap a in
+      let w = every (FV.Solver.Square.end,(0,0)) (within l x) n (rows m) (height m) h.3 i in
+      let t = rw (nat-mul g,nat-mul l) at (nat_mono _ _ w) in
+      let c : nat g * unit * bit 96 ≤ nat l * unit * unit =
+         lin (t ✕ bit_pos 1074 ✕ bit_pos 1074 ✕ bit_pos 96 &
+              multiple (nat g * unit * bit 96) (inverse 1074) & multiple (nat l * unit * unit) (inverse 96))
+           (reify atom) unfold follows in tt in
+      let q = sub_ok n (base,0) (product r.1 (base,0)) r.0 x y (row_width m e ok i) fit in
+      let d : z a * unit * bit 96 ≡ rhs s i - apply (coefficients s) y i =
+          rw (equation m e ok y i,right m e ok i)
+          (lin (multiple (unit * bit 96) q & multiple (unit * bit 96) (prod r.1 (base,0)) &
+                multiple ((z r.1 - dot n r.0 y) * unit) (inverse 96)) (reify atom) unfold follows in tt) in
+      abs-≤ ℚ_algebra _ _
+         (lin (d & c & (gap_bound a).1 ✕ bit_pos 1074 ✕ bit_pos 96) (reify atom) unfold follows in tt)
+         (lin (d & c & (gap_bound a).0 ✕ bit_pos 1074 ✕ bit_pos 96) (reify atom) unfold follows in tt))
+
+pub absolute : (m : Raw) (e : ℕ) (x : Vec) → allow m e ≡ true → checked m (limit e) x → Final m e (vector 96 x)
+absolute m e x accept h =
+    let ok = allowed m e accept in
+    let v = eps_value e (finite e ok.1.0.0) (sign m e ok) in
+    let g = rw (nat-mul (unpack e).0) at (good m e (limit e) x ok h) in
+    complete m e (vector 96 x)
+        (ok,h.0,regular m e (limit e) x ok h,
+         (ok.1.0,ok.1.1,lin (g & v & multiple (nat (unpack e).0 * unit) (inverse 1074))
+             (reify atom) unfold follows in tt),
+         λ id. absurd (other m e (limit e) x ok h id))
+
+pub relative : (m : Raw) (a r : ℕ) (x : Vec) → allow m a ≡ true → allow m r ≡ true →
+    checked m (cap m a r) x → R.Final m a r (vector 96 x)
+relative m a r x ca cr h =
+    let ok = allowed m a ca in
+    let both : R.Valid m a r = (ok,allowed m r cr) in
+    let l = cap m a r in
+    B.complete m a r (vector 96 x)
+        (both,h.0,regular m a l x ok h,B.qualifies m a r 96 x both (good m a l x ok h),
+          λ id. absurd (other m a l x ok h id))

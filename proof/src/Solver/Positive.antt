@@ -1,0 +1,110 @@
+-- Revision 0.4. Binary64 data and tolerance, variable precision answers.
+from Prim.Native.Nat use ℕ, zero, suc
+from FV.Solver.Absolute use Allowed
+from FV.Solver.AbsoluteChecks use admissible, data_ok, limit, thirds, uniquely
+from FV.Solver.Clauses use Identity
+from FV.Solver.Model use System, Unique, Valid, Singular, rhs, norm, Vector, distance, apply, coefficients
+from FV.Solver.Precision use Dyadic, Meets, decode, positive_attainable
+from FV.Solver.Questions use z
+from RattleFloats.Ieee use Float, fin, fits
+from RattleFloats.Proofs.RoundRat use bit_pos
+from RattleFloats.Value use val
+from RattleIntegers.Integer use negsuc
+from native.Fin use Fin, zero as first
+from reals.Rational.Rat use computes, 𝟘, ◌<◌, ◌≤◌, abs, ◌-◌
+from reals.Rational.RatLaws use ℚ_algebra
+from reals.Solver.Order use ≤-abs, neg-≤-abs, ≤-max_left
+from RattleFloats.Solve.Rat use lin, atom, follows, ◌&◌
+from std.Bool use false, true
+from std.Path use subst, ◌≡◌
+
+-- Zero remains valid. Only strict positivity triggers general completeness.
+abbrev pub Positive : Float → Type 0
+Positive eps = Allowed eps × (𝟘 < val eps)
+
+pub data Observation (n : ℕ) : Type 0 where
+  solved : Dyadic n → Observation n
+  invalid singular inconclusive : Observation n
+  diverged fault arithmetic_fault : Observation n
+
+abbrev pub Program : ℕ → Type 1
+Program n = Float → System n → Observation n → Type 0
+
+mod _ {n : ℕ} where
+  abbrev pub Request : Float → System n → Type 0
+  Request eps s = Allowed eps × Valid s
+
+  abbrev pub MustSolve : Program n → Float → System n → Type 0
+  MustSolve p eps s = ((x : Dyadic n) × p eps s (solved x))
+      × ((o : Observation n) → p eps s o → (x : Dyadic n) × (o ≡ solved x))
+
+  -- No premise about representability or the success of a numerical test.
+  abbrev pub Complete : Program n → Type 0
+  Complete p = (eps : Float) (s : System n) → Positive eps → Valid s → Unique s → MustSolve p eps s
+
+  abbrev pub Sound : Program n → Type 0
+  Sound p = (eps : Float) (s : System n) (x : Dyadic n) →
+      p eps s (solved x) → Unique s × Meets eps s x
+
+  abbrev pub IdentityExact : Program n → Type 0
+  IdentityExact p = (eps : Float) (s : System n) → Request eps s → Identity s →
+      MustSolve p eps s × ((x : Dyadic n) → p eps s (solved x) → (i : Fin n) → decode x i ≡ rhs s i)
+
+  pub record Target (p : Program n) : Type 0 where
+    pub total : (eps : Float) (s : System n) → ((o : Observation n) × p eps s o) × (¬ (p eps s diverged))
+    pub safe : (eps : Float) (s : System n) → ¬ (p eps s fault)
+    pub arithmetic : (eps : Float) (s : System n) → ¬ (p eps s arithmetic_fault)
+    pub reject : (eps : Float) (s : System n) → ¬ (Request eps s) →
+        p eps s invalid × ((o : Observation n) → p eps s o → o ≡ invalid)
+    pub invalid_only : (eps : Float) (s : System n) → p eps s invalid → ¬ (Request eps s)
+    pub honest_singular : (eps : Float) (s : System n) → p eps s singular → Request eps s × Singular s
+    pub honest_abstention : (eps : Float) (s : System n) → p eps s inconclusive → Request eps s
+    pub sound : Sound p
+    pub complete : Complete p
+    pub identity : IdentityExact p
+
+  pub attainable : (eps : Float) (s : System n) → Positive eps → Valid s → Unique s →
+      (x : Dyadic n) × Meets eps s x
+  attainable eps s (allowed, pos) = positive_attainable eps s allowed pos
+
+  pub every_run : (p : Program n) → Target p → (eps : Float) (s : System n) →
+      Positive eps → Valid s → Unique s → (o : Observation n) → p eps s o →
+      (x : Dyadic n) × (o ≡ solved x) × Meets eps s x
+  every_run p d eps s pos valid unique o got =
+      let (x, eq) = (d.complete eps s pos valid unique).1 o got in
+      (x, eq, (d.sound eps s x (subst (p eps s) eq got)).1)
+
+norm_nonnegative : (n : ℕ) (v : Vector n) → 𝟘 ≤ norm n v
+norm_nonnegative zero v = lin tt (reify atom) unfold follows in tt
+norm_nonnegative (suc n) v =
+    let a = v (first n) in
+    lin (≤-abs ℚ_algebra a & neg-≤-abs ℚ_algebra a & ≤-max_left ℚ_algebra (abs a)
+         (norm n (λ i. v (native.Fin.succ i)))) (reify atom) unfold follows in tt
+
+pub zero_residual : {n : ℕ} (p : Program n) → Target p → (eps : Float) → val eps ≡ 𝟘 →
+    (s : System n) (x : Dyadic n) → p eps s (solved x) →
+    distance (apply (coefficients s) (decode x)) (rhs s) ≡ 𝟘
+zero_residual {n} p d eps eq s x got =
+    let upper = (d.sound eps s x got).1.2 in
+    let lower = norm_nonnegative n (λ i. apply (coefficients s) (decode x) i - rhs s i) in
+    lin (lower & upper & eq) (reify atom) unfold follows in tt
+
+-- Boundary checks include the smallest positive binary64 subnormal.
+abbrev pub least : Float
+least = fin false 1 (negsuc 1073)
+
+abbrev minus_zero : Float
+minus_zero = fin true 0 (RattleIntegers.Integer.pos 0)
+
+mod _ where
+  unfolding val computes fits
+
+  pub tiny : Positive least
+  tiny = (((tt, tt), tt), bit_pos 1074)
+
+  pub zeros : Allowed z × (¬ (Positive z)) × Allowed minus_zero
+      × (¬ (Positive minus_zero))
+  zeros = (((tt, tt), tt), (λ h. h.1 tt), ((tt, tt), tt), (λ h. h.1 tt))
+
+  pub thirds_required : (p : Program 2) → Target p → MustSolve p limit thirds
+  thirds_required p d = d.complete limit thirds (admissible, bit_pos 56) data_ok uniquely

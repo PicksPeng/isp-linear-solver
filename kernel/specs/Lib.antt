@@ -1,0 +1,14 @@
+-- Two evaluation orders for reducing three dot-product terms.
+from RattleIeee.Arithmetic use add
+from RattleIeee.Float use Float, binary64
+from RattleSep.Proofs.Ieee.Class use NotNan
+
+abbrev pub left : Float → Float → Float → Float
+left a b c = add binary64 (add binary64 a b) c
+
+abbrev pub right : Float → Float → Float → Float
+right a b c = add binary64 a (add binary64 b c)
+
+-- The two plain Rattle additions must each avoid NaN.
+abbrev pub Valid : Float → Float → Float → Type 0
+Valid a b c = NotNan (add binary64 b c) × NotNan (right a b c)

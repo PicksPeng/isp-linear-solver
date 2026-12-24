@@ -1,0 +1,120 @@
+use Prim.Native.Nat as N
+from Prim.Native.Nat use ℕ, ◌<◌ as ◌<ₙ◌, ◌≤◌ as ◌≤ₙ◌, ◌^◌
+from FV.Solver.Fast use one, units, q, mant, limit
+from FV.Solver.Gaussian use nil_case
+from FV.Solver.Machine use Z, mag, field
+from FV.Solver.NativeNumbers use z, nonneg, unit, value, inverse, positive
+from FV.Solver.NativeInputs use f, decode, eps_value
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌, ◌✕◌
+from RattleFloats.Proofs.RoundRat use bit_pos
+from RattleFloats.Value use val
+from native.Bool use ltb, leb, eqb
+from native.Nat use pow-add, pow-le-pow_right, mul_assoc, mul-div_cancel, mul-div-mul_right,
+    mul-le-mul, div-eq_of_lt, div-mul-le_self, lt-div-mul-add, le_of_lt
+from native.Bits use two-pow-pos
+from reals.Rational.Rat use nat, ℚ, abs, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from reals.Rational.RatLaws use nat-mul, nat-add, nat_mono, ℚ_algebra
+from reals.Solver.Order use abs-≤, ≤-abs, neg-≤-abs
+from std.Bool use Bool, true, false, cond
+from std.Logic use inl, inr
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+abbrev pub scale : ℚ
+scale = nat one
+
+abbrev pub scaled : ℕ → ℚ
+scaled w = scale * val (f w)
+
+pub scale_pos : 𝟘 < scale
+scale_pos = positive one omega
+
+-- The quick shift is the floor of the exact binary64 magnitude in grid units.
+shift : (w : ℕ) → units w ≡ N.◌/◌ (mag w) (2 ^ 1022)
+shift w =
+    let e = field w in
+    let k = N.◌-◌ e 1 in
+    elim (nil_case (ltb e 971)) [
+      inl small ↦
+        let h : k ≤ₙ 969 = grind_qf in
+        let a = N.◌+◌ (N.◌%◌ w one) (cond (eqb e 0) 0 one) in
+        let b : a ≤ₙ 9007199254740991 = grind_qf in
+        let c = mul-le-mul b (pow-le-pow_right {n = 2} omega h) in
+        rw small (sym (div-eq_of_lt (omega only (c))))
+    | inr large ↦
+        let ne : eqb e 0 ≡ false = grind_qf in
+        elim (nil_case (ltb e 1023)) [
+          inl frac ↦
+            let l = N.◌-◌ 1023 e in
+            let step : 1022 ≡ N.◌+◌ l k = grind_qf in
+            let eq : 2 ^ 1022 ≡ N.◌*◌ (2 ^ l) (2 ^ k) =
+                  ap (λ i. 2 ^ i) step ∙ pow-add 2 l k in
+            rw (large,frac,ne,eq) (sym (mul-div-mul_right (mant w) (2 ^ l) (two-pow-pos k)))
+        | inr whole ↦
+            let l = N.◌-◌ e 1023 in
+            let eq : k ≡ N.◌+◌ l 1022 = grind_qf in
+            rw (large,whole,ne,eq,pow-add 2 l 1022,← mul_assoc (mant w) (2 ^ l) (2 ^ 1022))
+               (sym (mul-div_cancel _ (two-pow-pos 1022))) ] ]
+
+abbrev pub Estimate : ℚ → Z → ℕ → Type 0
+Estimate a b v = (abs (a - z b) ≤ 𝟙) × (nat v ≤ abs a) × (abs a ≤ nat (N.◌+◌ v 1))
+
+sides : (s : Bool) (a b : ℕ) →
+    nat b ≤ scale * (nat a * unit) → scale * (nat a * unit) ≤ nat b + 𝟙 →
+    Estimate (scale * value (cond s (0,a) (a,0))) (cond s (0,b) (b,0)) b
+sides false a b l h =
+    (abs-≤ ℚ_algebra _ _ (lin h (reify atom) unfold follows in tt)
+                         (lin l (reify atom) unfold follows in tt),
+     lin (l & ≤-abs ℚ_algebra (scale * value (a,0))) (reify atom) unfold follows in tt,
+     rw (nat-add b 1) (abs-≤ ℚ_algebra _ _ (lin h (reify atom) unfold follows in tt)
+                   (lin (l & nonneg b) (reify atom) unfold follows in tt)))
+sides true a b l h =
+    (abs-≤ ℚ_algebra _ _ (lin l (reify atom) unfold follows in tt)
+                         (lin h (reify atom) unfold follows in tt),
+     lin (l & neg-≤-abs ℚ_algebra (scale * value (0,a))) (reify atom) unfold follows in tt,
+     rw (nat-add b 1) (abs-≤ ℚ_algebra _ _ (lin (l & nonneg b) (reify atom) unfold follows in tt)
+                   (lin h (reify atom) unfold follows in tt)))
+
+pub estimate : (w : ℕ) → field w <ₙ 2047 → Estimate (scaled w) (q w) (units w)
+estimate w ok =
+    let a = mag w in
+    let b = N.◌/◌ a (2 ^ 1022) in
+    let lo = rw (nat-mul b) at (nat_mono _ _ (div-mul-le_self a (2 ^ 1022))) in
+    let hi = rw (nat-add, nat-mul b) at (nat_mono _ _ (le_of_lt (lt-div-mul-add {a = a} (two-pow-pos 1022)))) in
+    let eq : scale * nat (2 ^ 1022) * unit ≡ 𝟙 =
+          rw (← nat-mul one (2 ^ 1022)) (lin (inverse 1074) (reify atom) unfold follows in tt) in
+    let g = multiple (nat b) eq in
+    rw ((decode w ok).1, shift w) (sides (leb (2 ^ 63) w) a b
+        (lin (lo ✕ scale_pos ✕ bit_pos 1074 & g) (reify atom) unfold follows in tt)
+        (lin (hi ✕ scale_pos ✕ bit_pos 1074 & g & eq) (reify atom) unfold follows in tt))
+
+-- A budget of 2^d units of 2^-104 fits an exponent field of d+919.
+budget : (e d : ℕ) → e <ₙ 2 ^ 63 → N.◌+◌ d 919 ≤ₙ field e → field e <ₙ 2047 →
+    nat (2 ^ d) ≤ scale * scale * val (f e)
+budget e d pos h valid =
+    let k = N.◌-◌ (field e) 1 in
+    let a = N.◌+◌ (N.◌%◌ e one) (cond (eqb (field e) 0) 0 one) in
+    let ge : one ≤ₙ a = grind_qf in
+    let lo : N.◌+◌ d 918 ≤ₙ k = omega in
+    let j = N.◌+◌ 52 (N.◌+◌ d 918) in
+    let bound : 2 ^ j ≤ₙ mag e = rw (pow-add 2 52 (N.◌+◌ d 918))
+            (mul-le-mul ge (pow-le-pow_right {n = 2} omega lo)) in
+    let ep : val (f e) ≡ nat (mag e) * unit =
+         eps_value e valid grind_qf ∙ ap (λ u. nat u * unit) grind_qf in
+    let powers : N.◌*◌ (2 ^ 104) (2 ^ j) ≡ N.◌*◌ (2 ^ d) (2 ^ 1074) =
+         sym (pow-add 2 104 j) ∙ ap (λ i. 2 ^ i) omega ∙ pow-add 2 d 1074 in
+    let eq : scale * scale * nat (2 ^ j) ≡ nat (2 ^ d) * nat (2 ^ 1074) =
+         rw (← nat-mul one one, ← nat-mul _ (2 ^ j), ← nat-mul _ (2 ^ 1074)) (ap nat powers) in
+    rw ep (lin (nat_mono _ _ bound ✕ scale_pos ✕ scale_pos ✕ bit_pos 1074 &
+            multiple unit eq & multiple (nat (2 ^ d)) (inverse 1074))
+            (reify atom) unfold follows in tt)
+
+pub tolerance : (e : ℕ) → e <ₙ 2 ^ 63 → 975 ≤ₙ field e → field e <ₙ 2047 →
+    nat (limit e) ≤ scale * scale * val (f e)
+tolerance e pos h valid =
+    elim (nil_case (ltb (field e) 983)) [
+       inl hi ↦ elim (nil_case (ltb (field e) 982)) [
+           inl mid ↦ elim (nil_case (ltb (field e) 979)) [
+               inl tight ↦ rw (hi,mid,tight) (budget e 56 pos h valid)
+             | inr med ↦ rw (hi,mid,med) (budget e 60 pos grind_qf valid) ]
+         | inr near ↦ rw (hi,near) (budget e 63 pos grind_qf valid) ]
+     | inr lo ↦ rw lo (budget e 64 pos grind_qf valid) ]

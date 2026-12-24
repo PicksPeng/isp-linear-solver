@@ -1,0 +1,16 @@
+load("@rattle//bazel:antt.bzl", "antt_library")
+
+antt_library(
+    name = "fv",
+    project = "bazel-project.json",
+    jobs = 2,
+    visibility = ["//visibility:public"],
+    deps = [
+        "@rattle//antt:reals",
+        "@rattle//logic/floats",
+        "@rattle//logic/semantics/ieee",
+        "@rattle//logic/semantics/integers",
+        "@rattle//logic/sep",
+        "@rattle//logic/triples",
+    ],
+)

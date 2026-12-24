@@ -1,0 +1,173 @@
+-- ISP inquiry about the fixed threshold in draft 0.1.
+from Prim.Native.Nat use ℕ, ◌^◌
+use FV.Solver.Clauses as C
+from FV.Solver.Model use
+    Answer, MustSolve, Finite, Observation, Program, SmallSystem, System, Unique, Valid,
+    inconclusive, residual, scale, solved, values
+from FV.Solver.Questions use DraftFeasible, one, pair, two_rows, z
+from FV.Solver.Review use Name, contract, draft_v1, meaning, Total, Safe, Arithmetic, InvalidData, HonestSingular, HonestAbstention, SoundResult, Residual, SmallCoverage, IdentityExact
+from RattleFloats.Ieee use fits
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from RattleFloats.Value use val
+from RattleIeee.Float use fin
+from RattleIntegers.Integer use negsuc, pos
+from native.Fin use Fin, is_lt, mk, succ, succ-ne-zero, val_path, zero as first
+from reals.Rational.Rat use computes, ℚ, 𝟙, ◌*◌, ◌//◌, ◌≤◌
+from reals.Rational.RatLaws use nat_mono
+from std.Bool use false
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, subst, sym, ◌≡◌
+
+pub draft_bound : {n : ℕ} (p : Program n) → contract n draft_v1 p →
+    (s : System n) (x : Answer n) → p s (solved x) →
+    residual s x ≤ C.tolerance * scale s x
+draft_bound p d s x got =
+    (d Residual (inr (inr (inr (inr (inr (inr (inr (inl refl)))))))) s x got).2
+
+abbrev pub i : Fin 2
+i = mk 0 omega
+
+abbrev pub j : Fin 2
+j = succ (mk 0 omega)
+
+pub indices : (first 1 ≡ i) × (first 0 ≡ mk 0 omega)
+indices =
+    let k = first 0 in
+    let h : (first 1).val ≡ 1 → ⊥ = λ e. succ-ne-zero k (val_path (omega (is_lt k))) in
+    (val_path (omega (is_lt (first 1))), val_path (omega (is_lt k)))
+
+pub both : (P : Fin 2 → Type 0) → P i → P j → (k : Fin 2) → P k
+both P left right k =
+    let cases : (k.val ≡ 0) ⊎ (k.val ≡ 1) = omega (is_lt k) in
+    elim cases [
+      inl h ↦ subst P (val_path {i = i} {j = k} (sym h)) left
+    | inr h ↦ subst P (val_path {i = j} {j = k} (sym h)) right ]
+
+-- x = 16, x + y = 16. The exact solution is representable.
+abbrev pub sample : System 2
+sample = two_rows (pair one z) (pair one one) (λ _. fin false 1 (pos 4))
+
+abbrev pub exact : Answer 2
+exact = pair (fin false 1 (pos 4)) z
+
+abbrev pub loose : Answer 2
+loose = pair (fin false 1 (pos 4)) (fin false 1 (negsuc 44))
+
+abbrev pub tight : ℚ
+tight = 1 // (2 ^ 52)
+
+pub valid : Valid sample
+unfolding fits
+valid = (omega, both (λ k. Finite (sample.a k))
+    (both _ (tt, tt) (tt, tt)) (both _ (tt, tt) (tt, tt)), λ _. (tt, tt))
+
+pub unique : Unique sample
+unfolding val
+unique = (values exact,
+    both _ (rw (indices.0, indices.1) (lin tt (reify atom) unfold follows in tt)) (rw (indices.0, indices.1) (lin tt (reify atom) unfold follows in tt)),
+    λ v h. both (λ k. v k ≡ values exact k)
+      (lin (rw (indices.0, indices.1) at (h i)) (reify atom) unfold follows in tt)
+      (lin (sym (rw (indices.0, indices.1) at (h i)) & (rw (indices.0, indices.1) at (h j))) (reify atom) unfold follows in tt))
+
+pub accepted : C.Meets sample loose
+unfolding val fits computes
+accepted = (valid, both _ (tt, tt) (tt, tt), rw (indices.0, indices.1) tt)
+
+pub misses : ¬ (residual sample loose ≤ tight * scale sample loose)
+unfolding val computes
+misses h = rw (indices.0, indices.1) at h
+
+pub attainable : Finite exact × (residual sample exact ≤ tight * scale sample exact)
+unfolding val fits computes
+attainable = (both _ (tt, tt) (tt, tt), rw (indices.0, indices.1) tt)
+
+pub outside : ¬ (SmallSystem sample)
+unfolding val
+outside small =
+    let (k, le, signed) = small.1 i in
+    elim signed [
+      inl h ↦ lin (h & nat_mono k 8 le) (reify atom) unfold follows in tt
+    | inr h ↦ lin (h & nat_mono 0 k omega) (reify atom) unfold follows in tt ]
+
+pub different : ¬ (C.Identity sample)
+unfolding val
+different same = lin (rw (indices.0, indices.1) at (same (λ _. 𝟙) j)) (reify atom) unfold follows in tt
+
+-- A relation-level countermodel extension. Outside the sample keep exactly
+-- the original behavior. At the sample also allow abstention and any
+-- answer satisfying the draft's success requirements.
+abbrev bonus : System 2 → Observation 2 → Type 0
+bonus s inconclusive = Valid s
+bonus s (solved x) = Unique s × C.Meets s x
+bonus _ _ = ⊥
+
+abbrev extend : Program 2 → Program 2
+extend p s o = p s o ⊎ ((s ≡ sample) × bonus s o)
+
+mod _ (p : Program 2) where
+  live : C.Total p → C.Total (extend p)
+  live h s =
+      let ((o, got), done) = h s in
+      ((o, inl got), λ r. elim r [ inl v ↦ done v | inr bad ↦ bad.1 ])
+
+  safe : C.Safe p → C.Safe (extend p)
+  safe h s r = elim r [ inl v ↦ h s v | inr bad ↦ bad.1 ]
+
+  arithmetic : C.Arithmetic p → C.Arithmetic (extend p)
+  arithmetic h s r = elim r [ inl v ↦ h s v | inr bad ↦ bad.1 ]
+
+  invalid : C.InvalidData p → C.InvalidData (extend p)
+  invalid h s = ((λ r. elim r [ inl v ↦ (h s).0 v | inr bad ↦ absurd bad.1 ]), λ v. inl ((h s).1 v))
+
+  singular : C.HonestSingular p → C.HonestSingular (extend p)
+  singular h s r = elim r [ inl v ↦ h s v | inr bad ↦ absurd bad.1 ]
+
+  decline : C.HonestAbstention p → C.HonestAbstention (extend p)
+  decline h s r = elim r [ inl v ↦ h s v | inr extra ↦ extra.1 ]
+
+  sound : C.SoundResult p → C.SoundResult (extend p)
+  sound h s x r = elim r [ inl v ↦ h s x v | inr (_, (u, m)) ↦ (m.0, u, m.1) ]
+
+  bound : C.Residual p → C.Residual (extend p)
+  bound h s x r = elim r [ inl v ↦ h s x v | inr extra ↦ extra.1.1 ]
+
+  keep : (s : System 2) → ¬ (s ≡ sample) → MustSolve p s → MustSolve (extend p) s
+  keep s other ((x, got), only) =
+      ((x, inl got), λ o r. elim r [ inl v ↦ only o v | inr extra ↦ absurd (other extra.0) ])
+
+  small : C.SmallCoverage p → C.SmallCoverage (extend p)
+  small h s ok u sm = keep s (λ e. outside (subst SmallSystem e sm)) (h s ok u sm)
+
+  identity : C.IdentityExact p → C.IdentityExact (extend p)
+  identity h s ok id =
+      let other : ¬ (s ≡ sample) = λ e. different (subst C.Identity e id) in
+      let (must, answer) = h s ok id in
+      (keep s other must, λ x r. elim r [ inl v ↦ answer x v | inr extra ↦ absurd (other extra.0) ])
+
+  abbrev Preserved : Name → Type 0
+  Preserved k = meaning k p → meaning k (extend p)
+
+  step : {k : Name} {rest : Type 0} (a : Name) → Preserved a →
+      (rest → Preserved k) → ((k ≡ a) ⊎ rest) → Preserved k
+  step a f next (inl e) = subst Preserved (sym e) f
+  step a f next (inr r) = next r
+
+  preserves : (k : Name) → draft_v1 k → Preserved k
+  preserves k =
+      step Total live
+      (step Safe safe
+      (step Arithmetic arithmetic
+      (step InvalidData invalid
+      (step HonestSingular singular
+      (step HonestAbstention decline
+      (step SoundResult sound
+      (step Residual bound
+      (step SmallCoverage small
+      (step IdentityExact identity (λ empty. absurd empty))))))))))
+
+-- No assumption of a particular algorithm or of unconditional feasibility.
+pub gap : DraftFeasible → (q : Program 2) × contract 2 draft_v1 q
+    × q sample (solved loose) × q sample inconclusive
+    × (¬ (residual sample loose ≤ tight * scale sample loose))
+gap (p, d) = (extend p, (λ k sel. preserves p k sel (d k sel)),
+              inr (refl, (unique, accepted)), inr (refl, valid), misses)

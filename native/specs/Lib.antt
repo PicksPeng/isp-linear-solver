@@ -1,0 +1,6 @@
+-- Reuse the AnTT definitions checked in the solver development.
+pub from FV.Solver.Machine use
+    Z, field, mag, unpack, minor, zero, same, product, mass, ratio, bound, accepts, core,
+    Reply, reject, flat, skip, exact, approx
+pub from FV.Solver.Native use Final, observe, pair
+pub from FV.Solver.Positive use Observation, solved, invalid, singular, inconclusive

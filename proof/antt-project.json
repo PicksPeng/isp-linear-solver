@@ -1,0 +1,16 @@
+{
+  "name": "FV",
+  "mounts": {
+    "RattleIeee": "../.tools/rattle/rattle/logic/semantics/ieee",
+    "RattleIntegers": "../.tools/rattle/rattle/logic/semantics/integers",
+    "RattleFloats": "../.tools/rattle/rattle/logic/floats",
+    "RattleSep": "../.tools/rattle/rattle/logic/sep",
+    "RattleTriples": "../.tools/rattle/rattle/logic/triples",
+    "reals": "../.tools/rattle/rattle/antt/lib/reals",
+    "native": "../.tools/rattle/rattle/antt/lib/native",
+    "std": "../.tools/rattle/rattle/antt/lib"
+  },
+  "native-extensions": [
+    "nat"
+  ]
+}

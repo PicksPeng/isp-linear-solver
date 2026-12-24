@@ -1,0 +1,186 @@
+-- Fraction-free Gaussian elimination. The native functions implement these
+-- equations on the mathematical values of their linked rows.
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌*◌, ◌<◌, ◌^◌
+from FV.Solver.Square use Seq, link, end, len, Raw, Vec, Output, bad, deficient, unknown, vector
+from FV.Solver.Machine use Z, field, unpack, product, minor, ratio, zero as iszero
+from native.Bool use eqb, ltb
+from std.Bool use Bool, true, false, cond, ◌&&◌
+from std.Path use ◌≡◌
+
+abbrev pub Row : Type 0
+Row = Vec × Z
+abbrev pub Rows : Type 0
+Rows = Seq Row
+abbrev pub head : Vec → Z
+head end = (0,0)
+head (link x xs) = x
+abbrev pub rest : Vec → Vec
+rest end = end
+rest (link x xs) = xs
+
+abbrev pub lead : Row → Z
+lead r = head r.0
+abbrev pub vanishes : Z → Bool
+vanishes a = eqb a.0 a.1
+
+abbrev pub pick : Row → Rows → Row × Rows
+pick r end = (r,end)
+pick r (link s ss) =
+    let q = pick s ss in
+    cond (vanishes (lead r)) (q.0, link r q.1) (r,link s ss)
+
+abbrev pub cross : Z → Z → Vec → Vec → Vec
+cross a b end y = end
+cross a b (link x xs) y =
+    link (minor a b (head y) x) (cross a b xs (rest y))
+
+abbrev pub eliminate : Row → Row → Row
+eliminate p r =
+    (cross (lead p) (lead r) (rest r.0) (rest p.0), minor (lead p) (lead r) p.1 r.1)
+
+abbrev pub reduce : Row → Rows → Rows
+reduce p end = end
+reduce p (link r rs) = link (eliminate p r) (reduce p rs)
+
+abbrev pub subdot : Z → Vec → Vec → Z
+subdot b end y = b
+subdot b (link x xs) y =
+    let t = product x (head y) in
+    subdot (b.0 + t.1,b.1 + t.0) xs (rest y)
+
+abbrev pub mult : Z → Vec → Vec
+mult a end = end
+mult a (link x xs) = link (product a x) (mult a xs)
+
+abbrev pub lift : Row → Z × Vec → Z × Vec
+lift p t =
+    (product (lead p) t.0,
+     link (subdot (product p.1 t.0) (rest p.0) t.1) (mult (lead p) t.1))
+
+-- Remove up to 64 common base-2^32 factors from each equation.
+-- This is a cost optimization. Every successful removal is exact.
+abbrev pub base : ℕ
+base = 4294967296
+abbrev pub low : Z → Bool
+low a = eqb (a.0 % base) 0 && eqb (a.1 % base) 0
+abbrev pub high : Z → Z
+high a = (a.0 / base,a.1 / base)
+abbrev pub clean : Vec → Bool
+clean end = true
+clean (link a u) = low a && clean u
+abbrev pub chop : Vec → Vec
+chop end = end
+chop (link a u) = link (high a) (chop u)
+abbrev pub trim : ℕ → Row → Row
+trim zero r = r
+trim (suc n) r = cond (low r.1 && clean r.0) (trim n (chop r.0, high r.1)) r
+abbrev pub prepare : Rows → Rows
+prepare end = end
+prepare (link r rs) = link (trim 64 r) (prepare rs)
+
+-- Checked fraction-free cancellation. The previous pivot is a proposed
+-- common divisor. Only an exact, nonzero common factor changes a row.
+abbrev pub gap : Z → ℕ
+gap a = cond (ltb a.0 a.1) (a.1 - a.0) (a.0 - a.1)
+
+abbrev pub quot : ℕ → Z → Z
+quot d a = let q = gap a / d in cond (ltb a.0 a.1) (0,q) (q,0)
+
+abbrev pub divides : ℕ → Z → Bool
+divides d a = eqb (gap a % d) 0
+
+abbrev pub divisible : ℕ → Vec → Bool
+divisible d end = true
+divisible d (link a v) = divides d a && divisible d v
+
+abbrev pub quotients : ℕ → Vec → Vec
+quotients d end = end
+quotients d (link a v) = link (quot d a) (quotients d v)
+
+abbrev pub shorten : ℕ → Row → Row
+shorten d r = cond (ltb 0 d && divides d r.1 && divisible d r.0)
+                   (quotients d r.0, quot d r.1) r
+
+abbrev pub shrink : ℕ → Rows → Rows
+shrink d end = end
+shrink d (link r rs) = link (shorten d r) (shrink d rs)
+
+-- Preserve the trailing common denominator if the next numerator
+-- divides exactly by the signed pivot.
+abbrev pub signed_quot : Z → Z → Z
+signed_quot p x =
+    let q = quot (gap p) x in
+    cond (ltb p.0 p.1) (q.1,q.0) q
+
+abbrev pub compact : Row → Z × Vec → Z × Vec
+compact p t =
+    let a = lead p in
+    let x = subdot (product p.1 t.0) (rest p.0) t.1 in
+    cond (ltb 0 (gap a) && divides (gap a) x)
+         (t.0,link (signed_quot a x) t.1)
+         (lift p t)
+
+abbrev pub chain : ℕ → ℕ → Rows → Z × Vec
+chain zero d m = ((1,0),end)
+chain (suc n) d end = ((0,0),end)
+chain (suc n) d (link r rs) =
+    let q = pick r rs in
+    cond (vanishes (lead q.0)) ((0,0),end)
+         (compact q.0 (chain n (gap (lead q.0)) (shrink d (reduce q.0 q.1))))
+
+abbrev pub gauss : ℕ → Rows → Z × Vec
+gauss n m = chain n 1 m
+
+abbrev pub cells : Seq ℕ → Vec
+cells end = end
+cells (link x xs) = link (unpack x) (cells xs)
+
+abbrev pub rows : Raw → Rows
+rows end = end
+rows (link r rs) = link (cells r.0, unpack r.1) (rows rs)
+
+abbrev pub finite : Seq ℕ → Bool
+finite end = true
+finite (link x xs) = ltb (field x) 2047 && finite xs
+abbrev pub well : ℕ → Raw → Bool
+well n end = true
+well n (link r rs) =
+    eqb (len r.0) n && ltb (field r.1) 2047 && finite r.0 && well n rs
+
+abbrev pub allow : Raw → ℕ → Bool
+allow m e = ltb 0 (len m) && ltb (field e) 2047 && eqb (unpack e).1 0 && well (len m) m
+
+abbrev pub rhsvec : Rows → Vec
+rhsvec end = end
+rhsvec (link r rs) = link r.1 (rhsvec rs)
+
+abbrev pub same : Z → Vec → Vec → Bool
+same d end ys = true
+same d (link x xs) ys =
+    vanishes (minor (2 ^ 1074,0) d (head ys) x) && same d xs (rest ys)
+
+abbrev pub cost : Vec → ℕ
+cost end = 0
+cost (link x xs) = x.0 + x.1 + cost xs
+
+abbrev pub budget : Rows → ℕ
+budget end = 0
+budget (link r rs) = cost r.0 + budget rs
+
+abbrev pub round : Z → ℕ → Vec → Vec → Type 0
+round d k end v = v ≡ end
+round d k (link x xs) v = (v ≡ link (head v) (rest v)) × ratio x d k (head v) × round d k xs (rest v)
+
+abbrev pub finish : Rows → ℕ → Z × Vec → Output → Type 0
+finish m e t bad = ⊥
+finish m e t deficient = iszero t.0
+finish m e t unknown = (¬ (iszero t.0)) × (same t.0 t.1 (rhsvec m) ≡ false) × (e ≡ 0)
+finish m e t (vector k v) =
+    (¬ (iszero t.0)) ×
+    ((same t.0 t.1 (rhsvec m) ≡ true) → (k ≡ 1074) × (v ≡ rhsvec m)) ×
+    ((same t.0 t.1 (rhsvec m) ≡ false) →
+        (budget m < e * 2 ^ k) × round t.0 k t.1 v)
+
+abbrev pub runs : Raw → ℕ → Output → Type 0
+runs m e bad = allow m e ≡ false
+runs m e o = (allow m e ≡ true) × finish (rows m) (unpack e).0 (gauss (len m) (prepare (rows m))) o

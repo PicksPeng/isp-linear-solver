@@ -1,0 +1,9 @@
+/.tools/
+/bazel-*
+/user.bazelrc
+__pycache__/
+*.py[cod]
+
+# Keep only the manuscript PDF in the solver repository.
+/paper/*
+!/paper/ISP.pdf

@@ -1,0 +1,15 @@
+load("@rattle//bazel:proofs.bzl", "rattle_logic")
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_logic(
+    name = "full",
+    libraries = {"//proof:fv": "FV"},
+    visibility = ["//visibility:public"],
+)
+
+rattle_library(
+    name = "exact",
+    logic = ":full",
+    deps = ["@rattle//library/std"],
+    visibility = ["//visibility:public"],
+)
