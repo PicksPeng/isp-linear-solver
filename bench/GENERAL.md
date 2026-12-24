@@ -1,6 +1,6 @@
 # Arbitrary-precision solver performance
 
-See the [current verified refinement measurements](REFINEMENT.md) for the updated solver. This report predates the binary64 LU proposals and the 96-place certificate.
+See the [refinement measurements](REFINEMENT.md) for the next stage of development. This report predates the binary64 LU proposals and the 96-place certificate.
 
 The optimized solver returned byte-for-byte identical standalone `--bits` results on all 27 paired cases. At absolute tolerance 10⁻²⁰, the 10×10 shifted example dropped from 2.285 s to 2.945 ms. Three independent 10×10 systems without the shift had a median of 1.625 ms, down from 2.112 s.
 
@@ -38,7 +38,7 @@ For a cross-check, the three strict 6×6 inputs in the [earlier MATLAB and SciPy
 
 ## Which changes helped
 
-Each row includes the preceding changes. [All stage measurements](general_stages.csv) are in nanoseconds.
+Each row includes the preceding changes. [All stage measurements](data/general_stages.csv) are in nanoseconds.
 
 | Stage | Shifted 10×10 (ms) | Integer coefficients 8×8 (ms) | Smallest tolerance 1×1 (ms) |
 |---|---:|---:|---:|
@@ -60,14 +60,16 @@ The proof concerns the typed numerical functions. Benchmark timings and agreemen
 
 ## Reproduction
 
-Use Ubuntu under WSL after project bootstrap. The measurements used an Intel Core Ultra 7 155H with the default project build. The [driver](general.py) needs only Python's standard library. The [native timer](src/main.rt) constructs each input before timing. Each timed call includes the solver's dispatch, any certification attempt, exact arithmetic and construction of the result. Startup, parsing, printing and the independent rational audit are excluded. After one warm-up, the driver takes the median of 11 calls below n = 8, seven at n = 8 and three at n ≥ 10. Every case forces general arithmetic by tolerance or input magnitude. The driver checks repeatability and evaluates the residual on exact fractions of the stored numbers.
+The [archived timings](data/general_stages.csv) cover several versions of exact elimination. These commands measure the released solver on the same inputs. Its refinement step can now handle some cases that used to require exact elimination. Results go to `.tools/results/general_extended.csv` and `.tools/results/unshifted.csv`.
+
+Use Ubuntu under WSL after project bootstrap. The measurements used an Intel Core Ultra 7 155H with the default project build. The [driver](general.py) needs only Python's standard library. The [native timer](src/main.rt) constructs each input before timing. Each timed call includes the solver's dispatch, any certification attempt, exact arithmetic and construction of the result. Startup, parsing, printing and the independent rational audit are excluded. After one warm-up, the driver takes the median of 11 calls below n = 8, seven at n = 8 and three at n ≥ 10. In the historical runs, the tolerance or input magnitude forced general arithmetic in every case. The driver checks repeatability and evaluates the residual on exact fractions of the stored numbers.
 
 ```bash
 export PATH="$PWD/.tools/bin:$PATH"
 make verify
 bazel --batch build //bench:time_square
-python3 -B bench/general.py --extended --output .tools/general-repeat.csv
-python3 -B bench/general.py --unshifted --output .tools/unshifted-repeat.csv
+python3 -B bench/general.py --extended
+python3 -B bench/general.py --unshifted
 ```
 
-Use `--binary PATH` to measure another build of the same timer. Omit `--extended` for the 15 original cases. The raw results include exact residuals and grid sizes for the [original suite before](general_before.csv) and [after](general_after.csv), and the [unshifted sample before](unshifted_before.csv) and [after](unshifted_after.csv).
+Use `--binary PATH` to measure another build of the same timer. Omit `--extended` for the 15 original cases. The raw results include exact residuals and grid sizes for the [original suite before](data/general_before.csv) and [after](data/general_after.csv), and the [unshifted sample before](data/unshifted_before.csv) and [after](data/unshifted_after.csv).

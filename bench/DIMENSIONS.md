@@ -17,7 +17,7 @@ Median times in milliseconds for one seeded matrix per family and dimension. A s
 
 All **30 requests** met their bounds. Eight used the 52-place grid and 22 used 96-place refinement. For the unshifted samples from n = 256 onward, both tolerances used refinement. The looser request can take longer because the solver first attempts a 52-place answer. Tight requests bypass that step. Diagonal dominance makes uniqueness cheaper to certify on the shifted samples.
 
-The [raw measurements](dimensions.csv) include the exact residuals, bounds and output grid sizes. The largest ratio of residual to limit was below 0.117. A separate run of the standalone CLI read 21,517,430 bytes through standard input for the scaled 1024×1024 case and reproduced the measured residual of about 6.74 × 10⁻²².
+The [raw measurements](data/dimensions.csv) include the exact residuals, bounds and output grid sizes. The largest ratio of residual to limit was below 0.117. A separate run of the standalone CLI read 21,517,430 bytes through standard input for the scaled 1024×1024 case and reproduced the measured residual of about 6.74 × 10⁻²².
 
 ## Method
 
@@ -25,13 +25,13 @@ The [driver](dimensions.py) uses uniform random inputs and a fixed seed for each
 
 The generated coefficients and right-hand sides are multiples of 2⁻⁵². The driver checks this property and recomputes every residual with integer products and rational bounds. To identify the route, it compares the output grid with the exact elimination grid. When they coincide, it also checks a necessary condition for flooring the exact root. In grid units, the missing part of each coordinate must lie in [0, 1). The implied row correction must therefore lie between the negative and positive coefficient sums. The scaled 512×512 case violated this condition, distinguishing its refined answer from the fallback.
 
-For a compatibility check, the former fixed-workspace executable and the new one returned identical grids and digits for all 99 requests in the [small](refined_small.csv) and [large](refined_large.csv) suites. Those suites cover dimensions 4 through 64. Dimensions 1 through 3 can now return different qualifying grids when refinement succeeds. The specialized seven-argument absolute-only solver is unchanged.
+For a compatibility check, the former fixed-workspace executable and the new one returned identical grids and digits for all 99 requests in the [small](data/refined_small.csv) and [large](data/refined_large.csv) suites. Those suites cover dimensions 4 through 64. Dimensions 1 through 3 can now return different qualifying grids when refinement succeeds. The specialized seven-argument absolute-only solver is unchanged.
 
 ## Scope and reproduction
 
 The proposal routines use flat n × (n + 1) storage and a row permutation. They validate shape and finiteness, check allocation sizes and offsets, and keep the original equations for independent certification. Storage grows quadratically. Available memory, recursive stack depth and time remain practical limits. If certification fails, arbitrary-precision elimination can cost substantially more. The timing data describe these samples only.
 
-Run from the repository root under Ubuntu / WSL after bootstrap. The driver uses the Python standard library.
+Run from the repository root under Ubuntu / WSL after bootstrap. The driver uses the Python standard library. It writes `.tools/results/dimensions.csv`. Compare the residuals and bounds with the [archived values](data/dimensions.csv). Timings will vary.
 
 ```bash
 export PATH="$PWD/.tools/bin:$PATH"

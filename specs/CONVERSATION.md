@@ -16,6 +16,8 @@ In our runs, MATLAB and SciPy both returned zeros for components 54 through 63. 
 
 Exchange the first two equations and run the same solvers again. This time both get all 64 entries right.
 
+*The [MATLAB and SciPy examples](../examples/) run both orderings of this system.*
+
 ## The first draft
 
 > **Programmer** We’ll build a small linear system solver in Rattle, with formal correctness. We should discuss it first.
@@ -138,7 +140,7 @@ Take `A = 2I`, `b = 0` and both tolerances equal to 10⁻⁶. On paper, the answ
 
 *This branch ended with that recommendation. The original conversation led to the implementation in this repository. It requires an answer for nonsingular systems when both tolerances are positive. At zero tolerance, a successful answer must be exact, but success is generally optional.*
 
-*For Figure 2 of the paper, we later [proved the distinction](../checks/ISPWithdrawal.antt#L139-L146) with an exactly representable example. For 3x = 0 and both tolerances set to 2⁻⁴⁰, a solver that returns 2⁻⁶⁰ on this one call can satisfy every other requirement. The [actual solver returns zero](../checks/check-solver.py#L81-L85).*
+*For Figure 2 of the paper, we later [proved the distinction](../checks/ISPWithdrawal.antt#L139-L146) with an exactly representable example. For 3x = 0 and both tolerances set to 2⁻⁴⁰, a solver that returns 2⁻⁶⁰ on this one call can satisfy every other requirement. The [actual solver returns zero](../checks/check-solver.py#L83-L87).*
 
 ## Larger systems
 
@@ -160,4 +162,4 @@ Take `A = 2I`, `b = 0` and both tolerances equal to 10⁻⁶. On paper, the answ
 
 **Codex** Both optimizations can now run at any dimension. The work arrays grow with the problem. I [tested through 1024×1024](../bench/DIMENSIONS.md). On the dense 1024×1024 example at 10⁻²⁰, the median was 1.74 seconds.
 
-*Back to the opening example. The [replay script](../checks/check-solver.py#L74-L77) constructs the 64 equations in their original order and checks every entry of the Rattle result. All 64 are exactly 1.*
+*Back to the opening example. The [replay script](../checks/check-solver.py#L74-L79) checks the Rattle result in both orders. All 64 entries are exactly 1 in each case.*

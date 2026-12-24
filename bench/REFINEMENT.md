@@ -49,7 +49,9 @@ The [refinement proof](../proof/src/Solver/Refine.antt) uses only the certificat
 
 ## Reproduce
 
-Use the [comparison environment](README.md#reproduce-in-wsl). The paired inputs are regenerated from fixed seeds. The new results are [large](refined_large.csv) and [small](refined_small.csv). The preserved baselines are [large](paired_large.csv) and [small](paired.csv).
+The reported comparison pairs the original [large](data/paired_large.csv) and [small](data/paired.csv) samples with the [large](data/refined_large.csv) and [small](data/refined_small.csv) results after refinement. Both builds predate the move to dynamic workspaces. Run `python3 -B checks/check-solver.py --records-only` from the repository root to check the archived numbers.
+
+Use the [comparison environment](README.md#reproduce-in-wsl) to measure the released solver on the same inputs, regenerated from fixed seeds. The `--repeat` flag adds warm measurements. Both commands run the same implementation and save `paired_large_warm.csv` and `paired_small_warm.csv` under `.tools/results/`.
 
 ```bash
 export PATH="$PWD/.tools/bin:$PATH"

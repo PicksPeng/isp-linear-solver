@@ -7,6 +7,8 @@ from fractions import Fraction
 from pathlib import Path
 from statistics import median
 
+from outputs import result_path
+
 for var in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"):
     os.environ[var] = "1"
 
@@ -137,7 +139,7 @@ def main():
             raise AssertionError(out)
         rows.append(out)
         print(family, len(b), sample, *(round(out[name+"_ns"]/1000, 2) for name in ("rattle","scipy","matlab")))
-    with (ROOT / "bench/results.csv").open("w", newline="") as file:
+    with result_path("results.csv").open("w", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)

@@ -1,6 +1,8 @@
 """Trace the signed-pair elimination recurrence outside the timed runs."""
-from compare import cases, ROOT
 import csv
+
+from compare import cases
+from outputs import result_path
 
 
 def encode(x):
@@ -42,7 +44,7 @@ def trace(matrix, rhs):
 
 
 if __name__ == "__main__":
-    with (ROOT / "bench/widths.csv").open("w", newline="") as out:
+    with result_path("widths.csv").open("w", newline="") as out:
         writer = csv.writer(out)
         writer.writerow(["family", "n", "sample", "denominator_component_bits", "max_bits_by_step"])
         for family, i, a, b, eps in cases():

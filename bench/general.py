@@ -1,4 +1,4 @@
-"""Measure the native general path on deterministic exact and high-precision solves."""
+"""Measure the current solver on inputs from the exact elimination study."""
 import argparse
 import csv
 import random
@@ -7,6 +7,8 @@ import subprocess
 from fractions import Fraction
 from pathlib import Path
 from statistics import median
+
+from outputs import result_path
 
 
 def cases(extended):
@@ -77,9 +79,12 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--extended", action="store_true", help="also time n=12 and n=16")
     group.add_argument("--unshifted", action="store_true", help="run the independent dense sample")
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path, help="override the CSV path under .tools/results/")
     args = parser.parse_args()
-    with args.output.open("w", newline="") as file:
+    name = "general_extended.csv" if args.extended else "general.csv"
+    if args.unshifted:
+        name = "unshifted.csv"
+    with result_path(name, args.output).open("w", newline="") as file:
         writer = None
         inputs = unshifted_cases() if args.unshifted else cases(args.extended)
         for case in inputs:

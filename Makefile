@@ -4,7 +4,7 @@ export ANTT_CACHE_DIR := $(CURDIR)/.tools/proof-cache
 RATTLE := .tools/rattle/rattle
 JOBS ?= 2
 
-.PHONY: solver demo test spec libraries setup bootstrap host proof check analyze verify status
+.PHONY: solver demo test spec libraries setup bootstrap host proof check analyze verify paper status
 setup:
 	bash scripts/setup.sh
 
@@ -54,6 +54,9 @@ verify: check
 	bazel --batch build //kernel:reduction //solver:solve
 	python3 -B checks/solver.py
 	python3 -B checks/square.py
+
+paper: verify
+	python3 -B checks/check-solver.py
 
 status:
 	@tail -n 6 .tools/bootstrap.log

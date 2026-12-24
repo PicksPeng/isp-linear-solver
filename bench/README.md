@@ -1,12 +1,33 @@
-# Dense linear solve benchmark
+# Linear solver benchmarks
 
-See the [dynamic workspace results](DIMENSIONS.md) through 1024×1024 and the [MATLAB and SciPy comparison](REFINEMENT.md) through 64×64. This report records the earlier fast-path comparison. The [exact elimination timings](GENERAL.md) record the next stage. The 29.43 ms measurement below and the arithmetic traces in [widths.csv](widths.csv) predate checked pivot cancellation.
+Section 3.5 of [the paper](../paper/ISP.pdf) reports two experiments. The [refinement comparison](REFINEMENT.md) measures the effect of adding a correction step on systems through 64×64. The [dimension study](DIMENSIONS.md) runs the final solver through 1024×1024.
+
+## Checking the paper’s numbers
+
+From the repository root, run `python3 -B checks/check-solver.py --records-only`. This checks the [archived measurements](data/) using only Python 3.10 or later. It recomputes the pass counts and medians reported in the paper.
+
+The paper compares the [pre-refinement build](data/paired_large.csv) (11.44 s) with the [fixed-workspace refinement build](data/refined_large.csv) (1.09 ms). The repository includes their measurements and the source of the final solver. The commands below regenerate the inputs and time the final solver. They cannot rebuild the two historical versions.
+
+## Running new measurements
+
+Drivers write to `.tools/results/` by default. Repeating a command replaces its local results. The paper audit always reads `bench/data/`. Run the commands in each report from the repository root.
+
+| Experiment | Driver and instructions | Local CSV files |
+| --- | --- | --- |
+| MATLAB, SciPy, and Rattle on the paper’s paired inputs | [Refinement comparison](REFINEMENT.md#reproduce) | `paired_large_warm.csv`, `paired_small_warm.csv` |
+| Rattle at larger dimensions | [Dimension study](DIMENSIONS.md#scope-and-reproduction) | `dimensions.csv` |
+| Inputs from the exact elimination study | [General solves](GENERAL.md#reproduction) | `general_extended.csv`, `unshifted.csv` |
+| Earlier dense comparison | [Comparison environment](#reproduce-in-wsl) | `results.csv` |
+
+## Historical comparison of the first fast path
+
+The following measurements and [arithmetic traces](data/widths.csv) predate the [optimization of exact elimination](GENERAL.md).
 
 The verified general solver took **5.49 µs** on the original 10×10 fractional sample, down from **2.32 s** in the [exact-only baseline](BASELINE.md). That is about 423,000× faster on this sample. At the same size without the diagonal shift, it took **11.54 µs**. Both medians were within 10× of MATLAB backslash and below the time for SciPy's public solve call. Larger systems show a wider gap.
 
 ## Warm solve time
 
-Times in microseconds are medians over three deterministic matrices per row at **10⁻¹² absolute tolerance**. Each ratio divides the Rattle median by the corresponding comparator median. See [all measurements](results.csv) and the [original 24 measurements](baseline.csv).
+Times in microseconds are medians over three deterministic matrices per row at **10⁻¹² absolute tolerance**. Each ratio divides the Rattle median by the corresponding comparator median. See [all measurements](data/results.csv) and the [original 24 measurements](data/baseline.csv).
 
 | Matrix family | n | Rattle (µs) | SciPy (µs) | MATLAB (µs) | vs SciPy | vs MATLAB |
 |---|---:|---:|---:|---:|---:|---:|
@@ -33,11 +54,11 @@ The shifted matrices have n added to the diagonal. The integer cases round eight
 
 ## What changed
 
-The [native function](../native/src/lib.rt) tries a fixed-point solve with partial pivoting. It computes a conservative row-by-row residual bound on the original stored numbers. Strict diagonal dominance or a modular rank calculation must also establish uniqueness. The [proof of acceptance](../proof/src/Solver/FastProof.antt) is checked at build time. All numerical checks and construction of the result are included in the measured call.
+The first fast path used a fixed-point solve with partial pivoting and computed a conservative residual bound for each original equation. The [current solver](../native/src/lib.rt) uses binary64 LU to propose answers. Strict diagonal dominance or a modular rank calculation must also establish uniqueness. The [proof of acceptance](../proof/src/Solver/FastProof.antt) is checked at build time. All numerical checks and construction of the result are included in the measured call.
 
 The proposal needs cubic work. A dominance check and the residual checks need quadratic work. The modular rank check adds another cubic pass with linked rows and allocations. The extra work is visible on unshifted systems as n increases. For example, at 64×64 the unshifted Rattle median was 3.24 ms, about 55× SciPy and 93× MATLAB.
 
-The fixed-point workspace holds up to 64 equations, with input magnitudes below 1024 and tolerances of at least 2⁻⁴⁸. Overflow, a failed certificate or a possible exact copy can also trigger [arbitrary-precision elimination](../proof/src/Solver/SquareProof.antt). This preserves the general correctness contract. The [baseline arithmetic traces](widths.csv) illustrate the possible cost of that route.
+The original fixed-point workspace held up to 64 equations, with input magnitudes below 1024 and tolerances of at least 2⁻⁴⁸. Overflow, a failed certificate or a possible exact copy can also trigger [arbitrary-precision elimination](../proof/src/Solver/SquareProof.antt). This preserves the general correctness contract. The [baseline arithmetic traces](data/widths.csv) illustrate the possible cost of that route.
 
 ## Accuracy and tighter requests in the original comparison
 
@@ -60,7 +81,7 @@ All 57 cases at the first two tolerances used the 2⁻⁵² grid. The exact solv
 
 ## Reproduce in WSL
 
-After project bootstrap, with MATLAB and uv on PATH, run these commands from the project root. The comparison regenerates `results.csv`. The historical baseline is preserved separately.
+After project bootstrap, with MATLAB and uv on PATH, run these commands from the project root. The last command measures the current solver on the earlier inputs and writes `.tools/results/results.csv`. To prepare the environment for the other reports, stop after the Bazel build.
 
 ```bash
 uv venv .tools/bench-env

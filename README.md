@@ -1,14 +1,34 @@
 # isp-linear-solver
 
-Companion to [*Interactive Specification Programming*](paper/ISP.pdf) by Yuxiang Peng, Purdue University.
+Companion to [*Interactive Specification Programming: Verified Software in an Age of Abundant Specifications*](paper/ISP.pdf) by Yuxiang Peng, Purdue University.
 
-Section 3 starts with a question about accuracy. Can a solver promise an answer at every positive tolerance? For `3x = 1`, even a solver that computes the exact solution internally can lose the guarantee when it rounds the answer to double precision. We changed the [original specification](specs/archive/v0.1.md) to let the [solver](native/src/lib.rt) return a vector of integers with a shared binary scale.
+The programmer wanted a solution at every positive residual tolerance for systems with a unique solution. Codex had already chosen double precision for the result. The equation `3x = 1` exposed a conflict between those choices. The [conversation](specs/CONVERSATION.md) follows the change to a variable-precision answer, the verification of the standalone Rattle solver, and the subsequent revisions to its contract.
 
-Read the [development conversation](specs/CONVERSATION.md) from the first draft through the verified implementation, or jump to [two continuations of the same exchange](specs/CONVERSATION.md#one-question-two-branches) about what the solver should do when the right-hand side is zero.
+## Reading the artifact
 
-[Correctness proof](#correctness-proof) · [Specification revisions](specs/) · [Final contract](specs/SPECIFICATION.md) · [Benchmarks](bench/REFINEMENT.md)
+| Paper | Where to start |
+| --- | --- |
+| §3, opening example | [Swap two equations in MATLAB or SciPy](examples/) and observe the change in accuracy. Neither example requires Rattle. |
+| §§3.1–3.2, specifying the solver | Follow the [first draft](specs/CONVERSATION.md#the-first-draft) through the [seven specification revisions](specs/) to the [current contract](specs/SPECIFICATION.md). |
+| §3.3, synthesis and verification | Trace the [Rattle implementation](native/src/lib.rt#L1319) through the [correctness proof](#correctness-proof). |
+| §3.4, revising a working program | Compare the [two branches of the conversation](specs/CONVERSATION.md#one-question-two-branches) and inspect the [proof behind Figure 2](checks/ISPWithdrawal.antt#L139-L146). |
+| §3.5, optimization | Check the [64×64 comparison](bench/REFINEMENT.md) and the [measurements through 1024×1024](bench/DIMENSIONS.md). |
+| §3.6, directing human attention | Compare the [inquiries raised in conversation](specs/CONVERSATION.md) with the [formal record of decisions and evidence](specs/ISP.md). |
 
-To check the reported measurements from the archived data, run `python3 -B checks/check-solver.py --records-only` with Python 3.10 or later. To build the solver and check the proofs, see [Run in Ubuntu / WSL](#run-in-ubuntu--wsl).
+**Check the archived measurements** with Python 3.10 or later using only the standard library.
+
+```bash
+python3 -B checks/check-solver.py --records-only
+```
+
+**Build and check the artifact** on x86-64 Linux. Read the [setup instructions](#run-in-ubuntu--wsl) first. Bootstrapping the pinned compiler can take several hours. Once it is built, rerun just `make paper`.
+
+```bash
+make bootstrap
+make paper
+```
+
+The [archived data](bench/data/) stay fixed. [New benchmark runs](bench/README.md) write to `.tools/results/` and can give different timings.
 
 ## Solver guarantees
 
@@ -96,7 +116,7 @@ See the [earlier performance comparison with MATLAB and SciPy](bench/REFINEMENT.
 
 ## Independent checks
 
-After `make verify`, run `python3 -B checks/check-solver.py` to check the executable against the Rattle verdict, recheck the solver library and [Figure 2 proof](checks/ISPWithdrawal.antt#L139), replay the examples, and audit the archived measurements. The Figure 2 proof constructs a variant that satisfies the relaxed contract but violates exactness at zero.
+`make paper` runs `make verify` followed by [`python3 -B checks/check-solver.py`](checks/check-solver.py). The replay compares the executable byte for byte with the Rattle verdict, rechecks the solver library and [Figure 2 proof](checks/ISPWithdrawal.antt#L139), runs both orderings of the 64 equations and the smaller examples, and audits the archived measurements. It requires neither MATLAB nor SciPy. The Figure 2 proof constructs a variant that satisfies the relaxed contract but violates exactness at zero.
 
 [General solver tests](checks/square.py) isolate the executable, solve the same systems using rational Gauss-Jordan elimination and recompute residuals exactly. Run `make test` for both interfaces.
 
@@ -127,9 +147,10 @@ Use the Linux filesystem and a checkout that preserves symlinks. The host needs 
 | `make solver` | Build the native Rattle solver after bootstrap. |
 | `make demo` | Build and run the 3×3 pivoting example and the 2×2 one-third example. |
 | `make test` | Run both isolated executable suites, AnTT cross-checks and exact rational comparisons. |
-| `make verify` | Run host checks, all project proofs, Rattle builds for the solver and reduction library, and the solver tests. |
+| `make verify` | Run host checks, solver proofs, Rattle builds for the solver and reduction library, and the solver tests. |
+| `make paper` | Run `make verify` and the [paper-specific checks](#independent-checks), including Figure 2 and the archived results. |
 
-A fresh setup uses `make bootstrap && make verify`. Follow a running build with `tail -f .tools/bootstrap.log`. Avoid starting a second bootstrap during a build. The upstream script clears its stage directories when restarted. The [upstream instructions](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) estimate 4–6 hours on 12 cores with 32 GiB. The default here limits stage 1 to two jobs and Bazel to two concurrent actions. Later bootstrap stages manage their own concurrency. Memory and time requirements can still be substantial.
+For a fresh checkout, run `make bootstrap && make paper`. Follow a running build with `tail -f .tools/bootstrap.log`. Avoid starting a second bootstrap during a build. The upstream script clears its stage directories when restarted. The [upstream instructions](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) estimate 4–6 hours on 12 cores with 32 GiB. The default here limits stage 1 to two jobs and Bazel to two concurrent actions. Later bootstrap stages manage their own concurrency. Memory and time requirements can still be substantial.
 
 Tools live under `.tools/` with project commands in `.tools/bin`. For direct use in the current shell run `export PATH="$PWD/.tools/bin:$PATH"`. The project uses [the initial Rattle release](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56), Rust nightly 2026-08-15, Bazelisk 1.31.0 and Bazel 9.3.1. The Rust nightly is selected by the upstream toolchain file. No global default change is required.
 
@@ -143,3 +164,9 @@ The working choice is binary64 with nearest-even rounding, gradual underflow and
 * [Inquiry](proof/src/Inquiry.antt) separates an implementation question from a question about every implementation. See [the ISP record](specs/ISP.md).
 
 AnTT checks the model using its fast kernel and native natural-number extension. The C diagnostic is an independent environment check. This research preview has a [documented trust boundary](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md), including the front end and proof checker. The project adds no axioms or proof exemptions.
+
+## Citation and license
+
+Please cite [the paper](paper/ISP.pdf) when using this artifact. [CITATION.cff](CITATION.cff) contains the citation and the software version. The `v1.0` tag identifies the artifact accompanying the manuscript.
+
+The solver, proofs, examples, and supporting scripts are available under the [MIT License](LICENSE). The software license excludes the paper (© 2026 Yuxiang Peng).

@@ -1,6 +1,6 @@
 # Dense solver comparison through 64×64
 
-See the [current verified refinement measurements](REFINEMENT.md) for the updated solver. This report predates the binary64 LU proposals and the 96-place certificate.
+See the [refinement measurements](REFINEMENT.md) for the next stage of development. This report predates the binary64 LU proposals and the 96-place certificate.
 
 Each entry is the median over three independently seeded matrices. All methods saw the same stored binary64 inputs. Times exclude process startup, argument parsing, output and the independent check. The standard MATLAB backslash and SciPy solve functions take no requested residual tolerance, so their same outputs and timings are used at both thresholds.
 
@@ -45,9 +45,9 @@ We evaluated ‖Ax − b‖∞ with exact rational arithmetic on the original in
 
 ## Reproduction
 
-The [paired driver](paired.py) uses the [same single-threaded measurement setup](README.md#measurement-protocol) as the small comparison. For Rattle general solves at n ≥ 32, we measured one call per matrix without a warm-up, flagged by `single_call=1` in the [raw data](paired_large.csv). For other Rattle calls we used the usual warm-ups and repeated timings. The per-matrix sample count for the expensive calls limits timing precision. These are small empirical samples. The numerical proof does not give a runtime bound.
+The [paired driver](paired.py) uses the [same single-threaded measurement setup](README.md#measurement-protocol) as the small comparison. For Rattle general solves at n ≥ 32, we measured one call per matrix without a warm-up, flagged by `single_call=1` in the [raw data](data/paired_large.csv). For other Rattle calls we used the usual warm-ups and repeated timings. The per-matrix sample count for the expensive calls limits timing precision. These are small empirical samples. The numerical proof does not give a runtime bound.
 
-Run from the project root after preparing the comparison environment.
+The [archived baseline](data/paired_large.csv) comes from the solver before iterative refinement. To measure the current solver on those inputs, prepare the [comparison environment](README.md#reproduce-in-wsl) and run the following commands from the project root. The driver writes `.tools/results/paired_large.csv`.
 
 ```bash
 export PATH="$PWD/.tools/bin:$PATH"

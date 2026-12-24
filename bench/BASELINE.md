@@ -4,7 +4,7 @@ On this WSL machine the general Rattle solver took **2.32 seconds** for a typica
 
 ## Measured time per solve
 
-The table gives medians over three matrices per size and input family. The ratios use unrounded times. See [per-matrix measurements](baseline.csv).
+The table gives medians over three matrices per size and input family. The ratios use unrounded times. See [per-matrix measurements](data/baseline.csv).
 
 | Inputs | n | Rattle | SciPy | MATLAB | Rattle time ÷ SciPy time |
 |---|---:|---:|---:|---:|---:|
@@ -26,7 +26,7 @@ We repeated the same three fractional 6×6 systems at 10⁻²⁰. Rattle took 33
 
 ## Why runtime grows
 
-The proof is checked during the build. Runtime goes to the [native algorithm](../native/src/lib.rt). It first solves exactly, then chooses a rounding grid. Each elimination update multiplies large integers and subtracts the products. The program cancels shared factors of 2³², but other common factors can accumulate. It uses linked 32-bit digits and schoolbook multiplication. Counting elimination updates alone misses the increasing cost of each update.
+The original solver first solved the equations exactly, then chose a rounding grid. The [current implementation](../native/src/lib.rt) can often certify a candidate before exact elimination. Each elimination update multiplies large integers and subtracts the products. The program cancels shared factors of 2³², but other common factors can accumulate. It uses linked 32-bit digits and schoolbook multiplication. Counting elimination updates alone misses the increasing cost of each update.
 
 A separate [Python trace](widths.py) models the two unsigned parts of each signed integer. For the first fractional 10×10 system the widest component of the remaining augmented matrix, in bits after normalization, grew as follows.
 
@@ -34,7 +34,7 @@ A separate [Python trace](widths.py) models the two unsigned parts of each signe
 86 → 139 → 246 → 459 → 885 → 1,770 → 3,475 → 6,950 → 13,900 → 27,767
 ```
 
-The corresponding final denominator used a component of 55,642 bits. With small integers the first 10×10 case reached 6,267 bits. The [traces](widths.csv) model arithmetic widths, not allocation counts or measured memory. The tests cover small, well-conditioned dense matrices with 2-norm condition numbers below 2.5. The ratios depend on input values, libraries, host and build. Extrapolation to larger systems would be unreliable.
+The corresponding final denominator used a component of 55,642 bits. With small integers the first 10×10 case reached 6,267 bits. The [traces](data/widths.csv) model arithmetic widths, not allocation counts or measured memory. The tests cover small, well-conditioned dense matrices with 2-norm condition numbers below 2.5. The ratios depend on input values, libraries, host and build. Extrapolation to larger systems would be unreliable.
 
 ## Measurement protocol
 

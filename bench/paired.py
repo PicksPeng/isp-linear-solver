@@ -4,8 +4,9 @@ import csv
 from fractions import Fraction
 from statistics import median
 
-from compare import ROOT, matlab, np, rattle, residual, scipy_solve
+from compare import matlab, np, rattle, residual, scipy_solve
 from general import cases, unshifted_cases
+from outputs import result_path
 
 
 def matrices():
@@ -36,9 +37,9 @@ def main():
     parser.add_argument("--repeat", action="store_true", help="also measure warm calls for the expensive cases")
     args = parser.parse_args()
     problems = list(large_matrices() if args.large else matrices())
-    output = ROOT / ("bench/paired_large.csv" if args.large else "bench/paired.csv")
-    if args.repeat:
-        output = ROOT / ("bench/refined_large.csv" if args.large else "bench/refined_small.csv")
+    suite = "large" if args.large else "small"
+    suffix = "_warm" if args.repeat else ""
+    output = result_path(f"paired_{suite}{suffix}.csv")
     results = matlab([(*case, None) for case in problems])
     rows = []
     for (kind, sample, a, b), ml in zip(problems, results, strict=True):

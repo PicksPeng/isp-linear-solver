@@ -9,6 +9,7 @@ from statistics import median
 import subprocess
 
 from general import bits
+from outputs import result_path
 
 
 def problems(n):
@@ -92,10 +93,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sizes", type=int, nargs="+", default=[64, 65, 128, 256, 512])
     parser.add_argument("--binary", default="bazel-bin/bench/time_square")
-    parser.add_argument("--output", type=Path, default=Path("bench/dimensions.csv"))
+    parser.add_argument("--output", type=Path, help="default: .tools/results/dimensions.csv")
     args = parser.parse_args()
     if any(n <= 0 for n in args.sizes):
         parser.error("dimensions must be positive")
+    output = result_path("dimensions.csv", args.output)
     results = []
     for size in args.sizes:
         for case in problems(size):
@@ -103,7 +105,7 @@ if __name__ == "__main__":
             results.append(result)
             print(size, result["family"], result["atol"], result["places"],
                   round(result["median_ns"]/1e6, 4), "ms", flush=True)
-    with args.output.open("w", newline="") as out:
+    with output.open("w", newline="") as out:
         writer = csv.DictWriter(out, fieldnames=list(results[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(results)

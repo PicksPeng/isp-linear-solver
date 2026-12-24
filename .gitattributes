@@ -1,2 +1,2 @@
 # Preserve the original line endings of recorded benchmark data.
-bench/*.csv -text whitespace=cr-at-eol
+bench/data/*.csv -text whitespace=cr-at-eol

@@ -74,7 +74,9 @@ def solve(matrix, rhs, absolute, relative=None):
 def examples():
     n = 64
     A = [[1 if i == j or j == n-1 else -1 if j < i else 0 for j in range(n)] for i in range(n)]
-    assert solve(A, list(map(sum, A)), 1e-12) == [1]*n
+    b = list(map(sum, A))
+    for order in (list(range(n)), [1, 0, *range(2, n)]):
+        assert solve([A[i] for i in order], [b[i] for i in order], 1e-12) == [1]*n
     assert 3*(1/3) - 1 == 0 and abs(3*Q(1/3)-1) == Q(1, 2**54)
     assert abs(3*Q(24019198012642645, 2**56) - 1) == Q(1, 2**56)
     solve([[3, 0], [0, 1]], [1, 0], Q(1, 2**56))
@@ -85,11 +87,14 @@ def examples():
         assert solve([[3]], [b], t, t) == [0]
 
 
+ARCHIVE = FV / "bench" / "data"
+
+
 def check_recorded_comparison():
     """Check the two residual thresholds and matched solver times in Section 3.5."""
     rows = []
     for suite in ("small", "large"):
-        with (FV / "bench" / f"refined_{suite}.csv").open() as f:
+        with (ARCHIVE / f"refined_{suite}.csv").open() as f:
             rows.extend(csv.DictReader(f))
     methods = ("rattle", "matlab", "scipy")
     assert len(rows) == 99
@@ -120,7 +125,7 @@ def check_recorded_timings():
     """Recompute the reported medians from the archived numerical runs."""
     paired = []
     for filename in ("paired_large.csv", "refined_large.csv"):
-        with (FV / "bench" / filename).open() as f:
+        with (ARCHIVE / filename).open() as f:
             group = [r for r in csv.DictReader(f) if r["family"] == "unshifted"
                      and r["n"] == "64" and Q(r["atol"]) == Q("1e-20")]
         assert sorted(r["sample"] for r in group) == ["0", "1", "2"]
@@ -129,7 +134,7 @@ def check_recorded_timings():
         paired.append(median(int(r["rattle_ns"]) for r in group))
     print(f"Recorded n=64, tolerance 1e-20: {paired[0]/1e9:.2f} s to {paired[1]/1e6:.2f} ms")
     assert paired == [11439607149, 1088829]
-    with (FV / "bench/dimensions.csv").open() as f:
+    with (ARCHIVE / "dimensions.csv").open() as f:
         rows = list(csv.DictReader(f))
     assert len(rows) == 30 and all(Q(r["residual"]) <= Q(r["bound"]) for r in rows)
     (dense,) = [r for r in rows if r["family"] == "dense" and r["n"] == "1024"
