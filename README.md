@@ -4,6 +4,8 @@ Companion to [*Interactive Specification Programming*](paper/ISP.pdf) by Yuxiang
 
 Section 3 starts with a question about accuracy. Can a solver promise an answer at every positive tolerance? For `3x = 1`, even a solver that computes the exact solution internally can lose the guarantee when it rounds the answer to double precision. We changed the [original specification](SPECIFICATION-v0.1.md) to let the [solver](native/src/lib.rt) return a vector of integers with a shared binary scale.
 
+Read the [development conversation](CONVERSATION.md) from the first draft through the verified implementation, or jump to [two continuations of the same exchange](CONVERSATION.md#one-question-two-branches) about what the solver should do when the right-hand side is zero.
+
 [Correctness proof](#correctness-proof) · [Specification history](ISP.md) · [Final contract](SPECIFICATION.md) · [Benchmarks](bench/REFINEMENT.md)
 
 To check the reported measurements from the archived data, run `python3 -B checks/check-solver.py --records-only` with Python 3.10 or later. To build the solver and check the proofs, see [Run in Ubuntu / WSL](#run-in-ubuntu--wsl).
